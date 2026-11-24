@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **MCP server** — the platform as tools for an AI assistant, at `/mcp`
+  (Streamable HTTP, bearer token). An assistant acts as the member whose
+  token it holds: creates and configures communities, opens decisions,
+  statute questions, elections and polls for deliberation or a direct vote,
+  adds amendments and options, posts in the forum, and puts documents, video
+  and audio in a community's library (from a URL, from text, or through a
+  single-use upload link for local files). It cannot vote. Tools call the
+  platform's own API as the member, so every existing rule applies unchanged.
+  Open to platform administrators only (`MCP_ACCESS`, default `admin`);
+  tokens are made at `/settings/mcp`. New table `mcp_tokens`
+  (`migrations/0067_mcp_tokens.sql`). See [docs/MCP.md](docs/MCP.md).
 - **Google accounts always carry a real address** — the OAuth callback used
   to invent `<google-profile-id>@gmail.com` when Google returned no email,
   creating an account whose only address belonged to nobody. Harmless while

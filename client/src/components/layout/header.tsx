@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  UserCircle, LogOut, User, BarChart3, Users, Bell, FileText, MessageSquare,
+  UserCircle, LogOut, User, BarChart3, KeyRound, Users, Bell, FileText, MessageSquare,
   MessageSquarePlus, Menu, Coins, Home, Smartphone, Check, Bookmark, X,
   Settings, HelpCircle, PlusCircle, Plus, Search,
 } from "lucide-react";
@@ -279,6 +279,15 @@ export default function Header({ compact = false }: { compact?: boolean } = {}) 
                       <DropdownMenuItem onClick={() => navigate("/admin/accounts")} className="cursor-pointer" data-testid="menu-admin-accounts">
                         <Users className="mr-2.5 h-4 w-4 text-ink-faint" />
                         {t('nav.adminAccounts')}
+                      </DropdownMenuItem>
+                    )}
+                    {/* Administrators only for now, like the server (MCP_ACCESS).
+                        When it opens to every member this moves up, next to
+                        Profile — it is an account setting, not a platform one. */}
+                    {user.isAdmin && (
+                      <DropdownMenuItem onClick={() => navigate("/settings/mcp")} className="cursor-pointer" data-testid="menu-mcp">
+                        <KeyRound className="mr-2.5 h-4 w-4 text-ink-faint" />
+                        {t('nav.mcp')}
                       </DropdownMenuItem>
                     )}
                     {user.isAdmin && (

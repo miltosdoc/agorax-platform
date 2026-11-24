@@ -313,6 +313,7 @@ docs/              Architecture, API, runbook, and design documents
 
 - [Running AgoraX](docs/RUNNING.md) — install, services, local runbook
 - [API Reference](docs/API.md) — endpoint documentation
+- [MCP server](docs/MCP.md) — the platform as tools for an AI assistant
 - [Architecture Guide](docs/ARCHITECTURE.md) — domain-driven design
 - [Verifiable Voting SDK Plan](docs/VERIFIABLE_VOTING_SDK_PLAN.md) — the
   ElectionGuard build plan, threat model, and privacy checklist

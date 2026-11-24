@@ -59,6 +59,7 @@ import {
   hashVerificationToken,
   isVerificationTokenLive,
 } from "./utils/email-verification";
+import { mcpInternalAuth } from "./mcp/internal";
 
 // Extend session interface to include returnTo property
 declare module "express-session" {
@@ -240,6 +241,9 @@ export function setupAuth(app: Express) {
   app.use(session(sessionSettings));
   app.use(passport.initialize());
   app.use(passport.session());
+  // An MCP tool acting for a member calls these same routes over loopback
+  // (server/mcp/internal.ts). After the session, so it decides req.user.
+  app.use(mcpInternalAuth);
 
   // ── Rate limits ──────────────────────────────────────────────────────
   //

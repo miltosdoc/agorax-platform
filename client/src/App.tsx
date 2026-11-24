@@ -40,6 +40,8 @@ import CommunitySettingsPage from "@/pages/community-settings";
 import { PlatformSettingsPage } from "@/pages/platform-settings";
 import NotificationsPage from "@/pages/notifications";
 import NotificationSettingsPage from "@/pages/notification-settings";
+import McpSettingsPage from "@/pages/mcp-settings";
+import McpGuidePage from "@/pages/mcp-guide";
 import ProposalDetailPage from "@/pages/proposal-detail";
 import ProposalsPage from "@/pages/proposals-page";
 import FeedPage from "@/pages/feed-page";
@@ -199,6 +201,8 @@ function AppRouter() {
         <ProtectedRoute path="/proposals/:id/amendments/signals" component={AmendmentCommunitySignal} />
         <ProtectedRoute path="/points" component={DemocracyPointsPage} />
         <ProtectedRoute path="/settings" component={PlatformSettingsPage} />
+        <ProtectedRoute path="/settings/mcp/guide" component={McpGuidePage} />
+        <ProtectedRoute path="/settings/mcp" component={McpSettingsPage} />
         <Route path="/appearance" component={AppearancePage} />
         <ProtectedRoute path="/notifications/settings" component={NotificationSettingsPage} />
         <ProtectedRoute path="/notifications" component={NotificationsPage} />

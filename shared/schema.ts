@@ -2152,6 +2152,28 @@ export type InsertDemocracyAchievement = InferInsertModel<typeof democracyAchiev
 // ─── Polling module (panel, question bank, two-tier polls) ──────────────────
 // Tables live in their own file to keep this one navigable; re-exported here
 // so drizzle-kit and `import * as schema from '@shared/schema'` pick them up.
+// ─── MCP access tokens ──────────────────────────────────────────────────────
+// A member's key for the MCP endpoint (/mcp): an AI assistant presents it and
+// then acts as that member, through the tools in server/mcp/tools.ts and
+// nothing else. Only the SHA-256 of the token is kept — the token itself is
+// shown once, when it is made. See docs/MCP.md.
+export const mcpTokens = pgTable("mcp_tokens", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  // What the member called it ("Claude on my laptop"), so they can tell
+  // their tokens apart when revoking one.
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  // The first characters of the token, shown in the list for recognition.
+  tokenPrefix: text("token_prefix").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+}, (t) => ({
+  userIdx: index("mcp_tokens_user_idx").on(t.userId),
+}));
+export type McpToken = InferSelectModel<typeof mcpTokens>;
+
 export * from "./polling-schema";
 
 // Public illegal-content notices. A submission records a concern, never a

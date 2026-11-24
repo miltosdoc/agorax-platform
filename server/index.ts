@@ -49,6 +49,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // UTF-8 before the title and the JSON around it — so the routes that take a
 // proposal's text get room for one. Everything else keeps the tight default.
 app.use(['/api/communities/:communityId/proposals', '/api/proposals'], express.json({ limit: "512kb" }));
+// An MCP tool call may carry a whole statute, or a small file as base64
+// (docs/MCP.md); the endpoint authenticates before it does anything with it.
+app.use('/mcp', express.json({ limit: "12mb" }));
 app.use(express.json({ limit: "100kb" }));
 
 // Apply rate limiting to all API routes

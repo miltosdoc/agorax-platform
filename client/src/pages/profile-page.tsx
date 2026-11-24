@@ -274,7 +274,16 @@ export default function ProfilePage() {
               </div>
             </CardContent>
           </Card>
-          <Button variant="outline" onClick={() => setLocation('/notifications/settings')}>{t('redesign.personal.notificationLink')}</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setLocation('/notifications/settings')}>{t('redesign.personal.notificationLink')}</Button>
+            {/* Administrators only for now, like the server (MCP_ACCESS). */}
+            {effectiveUser.isAdmin && (
+              <Button variant="outline" onClick={() => setLocation('/settings/mcp')} data-testid="profile-mcp-link">
+                <KeyRound className="mr-2 h-4 w-4" />
+                {t('profile.mcpLink')}
+              </Button>
+            )}
+          </div>
           </TabsContent>
 
           <TabsContent value="devices" className="space-y-6">

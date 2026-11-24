@@ -14,6 +14,7 @@
  *   - Ballot: PDF validation, signature verification
  *   - Admin: account management
  *   - Analytics: dashboards
+ *   - MCP: the platform as tools for an AI assistant (docs/MCP.md)
  *   - Misc: health check, OG images, SEO
  *
  * Authentication routes are handled in auth.ts.
@@ -49,6 +50,7 @@ import { registerSurveysRoutes } from "./routers/surveys";
 import { registerMiscRoutes } from "./routers/misc";
 import { registerDiscoveryRoutes } from "./routers/discovery";
 import { registerContentNoticeRoutes } from "./routers/content-notices";
+import { registerMcpRoutes } from "./routers/mcp";
 
 /**
  * Register all application routes.
@@ -82,6 +84,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerSurveysRoutes(app);
   registerDiscoveryRoutes(app);
   registerContentNoticeRoutes(app);
+  registerMcpRoutes(app);
   registerMiscRoutes(app);
 
   // Create and return the server
