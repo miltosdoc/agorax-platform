@@ -42,6 +42,14 @@ import NotificationsPage from "@/pages/notifications";
 import NotificationSettingsPage from "@/pages/notification-settings";
 import McpSettingsPage from "@/pages/mcp-settings";
 import McpGuidePage from "@/pages/mcp-guide";
+
+// The MCP OAuth consent page is served by the server (/oauth/authorize). A
+// password sign-in returns there by client-side navigation, which would land
+// in the SPA, so hand the URL back to the server with a real page load.
+function ServerPageReload() {
+  if (typeof window !== "undefined") window.location.replace(window.location.href);
+  return null;
+}
 import ProposalDetailPage from "@/pages/proposal-detail";
 import ProposalsPage from "@/pages/proposals-page";
 import FeedPage from "@/pages/feed-page";
@@ -133,6 +141,7 @@ function AppRouter() {
       <Switch>
         <Route path="/" component={LandingPage} />
         <Route path="/auth" component={AuthPage} />
+        <Route path="/oauth/authorize" component={ServerPageReload} />
         <Route path="/reset-password" component={ResetPasswordPage} />
         <Route path="/forgot-password" component={ForgotPasswordPage} />
         {/* Reached from a link in an email, so they must work signed out. */}

@@ -2169,10 +2169,24 @@ export const mcpTokens = pgTable("mcp_tokens", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at"),
   revokedAt: timestamp("revoked_at"),
+  // Set when the token came from an OAuth sign-in (mcp_oauth_clients), so a
+  // fresh sign-in by the same client replaces the old token.
+  oauthClientId: text("oauth_client_id"),
 }, (t) => ({
   userIdx: index("mcp_tokens_user_idx").on(t.userId),
 }));
 export type McpToken = InferSelectModel<typeof mcpTokens>;
+
+// Assistants that registered themselves for the MCP OAuth sign-in (RFC 7591).
+// See server/mcp/oauth.ts and migrations/0068_mcp_oauth.sql.
+export const mcpOauthClients = pgTable("mcp_oauth_clients", {
+  clientId: text("client_id").primaryKey(),
+  clientName: text("client_name").notNull(),
+  redirectUris: jsonb("redirect_uris").$type<string[]>().notNull(),
+  clientSecretHash: text("client_secret_hash"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export type McpOauthClient = InferSelectModel<typeof mcpOauthClients>;
 
 export * from "./polling-schema";
 

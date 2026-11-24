@@ -29,6 +29,8 @@ account that loses its admin flag, or is banned, loses MCP on its next call.
    only its SHA-256.
 3. Give the assistant the endpoint and the token.
 
+(Or skip the token: see "Connecting with OAuth" below.)
+
 Claude Code:
 
 ```bash
@@ -60,9 +62,48 @@ revocation takes effect at once.
 
 The transport is Streamable HTTP, stateless: each `POST /mcp` carries a
 JSON-RPC message and is answered with JSON. There is no SSE stream and no
-session. Authentication is the bearer token only — OAuth is not implemented,
-so clients that can only connect through an OAuth sign-in (the claude.ai
-"custom connector" form, for one) cannot use it yet.
+session. A request authenticates with a bearer token — one made on the token
+page, or one obtained through the OAuth sign-in below.
+
+## Connecting with OAuth (claude.ai, Claude Desktop, Claude Code)
+
+Assistants that cannot take a pasted header — the claude.ai "Add custom
+connector" form, which Claude Desktop and the mobile app share — sign in
+instead. The member enters only `https://<your-host>/mcp`, clicks Connect,
+signs in to AgoraX if needed and clicks **Allow** on the consent page. Claude
+Code does the same when the server is added without `--header` (then `/mcp` →
+Authenticate).
+
+What happens underneath (MCP authorization spec, OAuth 2.1):
+
+| Step | Endpoint | Standard |
+|---|---|---|
+| 401 from `/mcp` names the metadata | `WWW-Authenticate: Bearer … resource_metadata="…"` | RFC 9728 |
+| Protected-resource metadata | `/.well-known/oauth-protected-resource[/mcp]` | RFC 9728 |
+| Authorization-server metadata | `/.well-known/oauth-authorization-server[/mcp]` | RFC 8414 |
+| Client registers itself | `POST /oauth/register` | RFC 7591 |
+| Member consents | `GET`/`POST /oauth/authorize` (PKCE S256 required) | RFC 6749, 7636 |
+| Code → token | `POST /oauth/token` | RFC 6749 |
+
+- The access token is an ordinary `mcp_tokens` row named "<client> (OAuth)":
+  it is listed and revoked on the token page and obeys `MCP_ACCESS` on every
+  request. It does not expire, so no refresh token is issued. Signing in again
+  with the same client revokes that client's previous token.
+- Registered clients are kept in `mcp_oauth_clients` (migration 0068). Public
+  clients (PKCE only) and confidential ones (`client_secret_post` /
+  `client_secret_basic`) are both accepted. Redirect URIs must be https, a
+  loopback `http://localhost|127.0.0.1|[::1]` (any port) or an app scheme.
+- Authorization codes (10 min, single use, stored hashed) and pending
+  consents (15 min, bound to the member they were shown to) live in process
+  memory; a restart only means signing in again.
+- The consent page is rendered by the server, not the SPA, and cannot be
+  framed. A password sign-in returns to it through a client route that
+  reloads the page (`ServerPageReload` in `client/src/App.tsx`).
+- With `MCP_ACCESS=admin` a non-admin who reaches the consent page is told
+  so and sent back with `access_denied`.
+
+Code: `server/mcp/oauth.ts` (rules), `server/routers/mcp-oauth.ts` (routes),
+tests in `tests/integration/mcp-oauth.test.ts`.
 
 ## Tools
 

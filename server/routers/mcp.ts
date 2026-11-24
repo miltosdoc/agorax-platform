@@ -4,6 +4,7 @@
  *   POST /mcp                     the MCP endpoint (Bearer token)
  *   PUT  /mcp/upload/:ticket      single-use upload link made by a tool
  *   GET|POST|DELETE /api/mcp/tokens   a member's own tokens (session)
+ *   /.well-known/oauth-*, /oauth/*    OAuth sign-in (routers/mcp-oauth.ts)
  *
  * Who may use any of it is MCP_ACCESS (server/mcp/access.ts): platform
  * administrators only, unless set otherwise. See docs/MCP.md.
@@ -19,6 +20,7 @@ import { handleMcpBody } from '../mcp/protocol';
 import { consumeUploadTicket, maxBytesFor, peekUploadTicket, storeUpload } from '../mcp/uploads';
 import { rateLimit } from '../utils/rate-limiter';
 import { logger } from '../utils/logger';
+import { protectedResourceMetadataUrl, registerMcpOAuthRoutes } from './mcp-oauth';
 
 /** The origin the client used to reach us (trust proxy is on). */
 function requestOrigin(req: Request): string {
@@ -40,6 +42,8 @@ const mcpLimit = rateLimit({
 export function registerMcpRoutes(app: Express): void {
   const off = (res: Response) => res.status(404).json({ message: 'Not found' });
 
+  registerMcpOAuthRoutes(app);
+
   // ── The MCP endpoint ─────────────────────────────────────────────────────
   app.post('/mcp', mcpLimit, async (req: Request, res: Response) => {
     if (mcpAccessMode() === 'off') return off(res);
@@ -52,10 +56,12 @@ export function registerMcpRoutes(app: Express): void {
     const token = bearerToken(req.headers.authorization);
     const user = token ? await userForToken(token) : null;
     if (!user) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="agorax-mcp"');
+      // resource_metadata is how an OAuth client (claude.ai) finds the sign-in.
+      res.setHeader('WWW-Authenticate',
+        `Bearer realm="agorax-mcp", resource_metadata="${protectedResourceMetadataUrl(req)}"`);
       return res.status(401).json({
         jsonrpc: '2.0', id: null,
-        error: { code: -32001, message: 'A valid MCP token is required (Authorization: Bearer agx_…).' },
+        error: { code: -32001, message: 'A valid MCP token is required (Authorization: Bearer agx_…), or sign in with OAuth.' },
       });
     }
     try {

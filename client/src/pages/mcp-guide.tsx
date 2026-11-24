@@ -43,6 +43,23 @@ const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 const HARNESSES: Harness[] = [
   {
+    id: 'claude-ai',
+    name: 'Claude (claude.ai · Desktop · mobile)',
+    steps: [
+      {
+        where: {
+          el: 'Settings → Connectors → Add custom connector. Όνομα: AgoraX. Στη διεύθυνση βάλτε μόνο το παρακάτω — χωρίς κλειδί. Πατήστε Connect, συνδεθείτε στην AgoraX αν σας ζητηθεί και πατήστε «Αποδοχή».',
+          en: 'Settings → Connectors → Add custom connector. Name: AgoraX. For the URL enter only the address below — no key. Click Connect, sign in to AgoraX if asked, and click Allow.',
+        },
+        code: (url) => url,
+      },
+    ],
+    note: {
+      el: 'Δεν χρειάζεται κλειδί: η σύνδεση γίνεται με OAuth και το κλειδί που δημιουργείται εμφανίζεται στη λίστα σας, όπου μπορείτε να το ανακαλέσετε. Η σύνδεση ισχύει και για το Claude Desktop και την εφαρμογή κινητού.',
+      en: 'No key needed: the connection signs in with OAuth, and the key it creates appears in your list, where you can revoke it. The connector also works in Claude Desktop and the mobile app.',
+    },
+  },
+  {
     id: 'claude-code',
     name: 'Claude Code',
     steps: [
@@ -56,8 +73,8 @@ const HARNESSES: Harness[] = [
       },
     ],
     note: {
-      el: 'Έλεγχος: γράψτε /mcp μέσα στο Claude Code· το agorax πρέπει να εμφανίζεται συνδεδεμένο.',
-      en: 'To check: type /mcp inside Claude Code; agorax should show as connected.',
+      el: 'Έλεγχος: γράψτε /mcp μέσα στο Claude Code· το agorax πρέπει να εμφανίζεται συνδεδεμένο. Χωρίς κλειδί: παραλείψτε το --header και στο /mcp επιλέξτε Authenticate για σύνδεση μέσω OAuth στον browser.',
+      en: 'To check: type /mcp inside Claude Code; agorax should show as connected. Without a key: leave out --header, then pick Authenticate under /mcp to sign in with OAuth in the browser.',
     },
   },
   {
@@ -82,8 +99,8 @@ const HARNESSES: Harness[] = [
       },
     ],
     note: {
-      el: 'Η φόρμα «Add custom connector» της εφαρμογής δεν ταιριάζει εδώ: ζητά σύνδεση OAuth, που η πλατφόρμα δεν προσφέρει ακόμη.',
-      en: 'The app\'s "Add custom connector" form does not fit here: it expects an OAuth sign-in, which the platform does not offer yet.',
+      el: 'Πιο απλά: Settings → Connectors → Add custom connector, όπως στην ενότητα «Claude» παραπάνω — χωρίς αρχείο και χωρίς κλειδί.',
+      en: 'Simpler: Settings → Connectors → Add custom connector, as in the "Claude" section above — no file and no key.',
     },
   },
   {

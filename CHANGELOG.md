@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Open to platform administrators only (`MCP_ACCESS`, default `admin`);
   tokens are made at `/settings/mcp`. New table `mcp_tokens`
   (`migrations/0067_mcp_tokens.sql`). See [docs/MCP.md](docs/MCP.md).
+- **MCP: sign in with OAuth** — claude.ai, Claude Desktop and the Claude
+  mobile app connect through "Add custom connector" with just the `/mcp`
+  address: the assistant registers itself, the member signs in and clicks
+  Allow, and the token it receives is an ordinary one, listed and revocable
+  at `/settings/mcp`. OAuth 2.1 with PKCE, dynamic client registration and
+  the RFC 9728/8414 metadata. New table `mcp_oauth_clients`
+  (`migrations/0068_mcp_oauth.sql`).
 - **Google accounts always carry a real address** — the OAuth callback used
   to invent `<google-profile-id>@gmail.com` when Google returned no email,
   creating an account whose only address belonged to nobody. Harmless while

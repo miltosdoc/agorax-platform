@@ -40,15 +40,28 @@ function hashToken(token: string): string {
 }
 
 /** Make a token. The returned `token` is the only time it exists in clear. */
-export async function createToken(userId: number, name: string) {
+export async function createToken(userId: number, name: string, oauthClientId?: string) {
   const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const [row] = await db.insert(mcpTokens).values({
     userId,
     name,
     tokenHash: hashToken(token),
     tokenPrefix: token.slice(0, 10),
+    oauthClientId: oauthClientId ?? null,
   }).returning();
   return { token, row };
+}
+
+/**
+ * Revoke the member's live tokens that an OAuth client obtained earlier, so
+ * signing in again replaces the old token instead of piling up new ones.
+ */
+export async function revokeOauthTokens(userId: number, oauthClientId: string): Promise<number> {
+  const rows = await db.update(mcpTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(mcpTokens.userId, userId), eq(mcpTokens.oauthClientId, oauthClientId), isNull(mcpTokens.revokedAt)))
+    .returning({ id: mcpTokens.id });
+  return rows.length;
 }
 
 export async function listTokens(userId: number) {
