@@ -2126,6 +2126,8 @@ const el: TranslationDictionary = {
   'communities.proposalCount': 'Αριθμός προτάσεων',
   'communities.createdDate': 'Ημερομηνία δημιουργίας',
   'communities.aboutTitle': 'Σχετικά με την κοινότητα',
+  'community.descriptionMore': 'Περισσότερα',
+  'community.descriptionLess': 'Λιγότερα',
   'communities.impactTitle': 'Ο αντίκτυπός μας',
   'communities.democracyScore': 'Βαθμός Δημοκρατίας',
   'communities.region': 'Περιοχή',

@@ -2120,6 +2120,8 @@ const en: TranslationDictionary = {
   'communities.proposalCount': 'Proposals',
   'communities.createdDate': 'Created',
   'communities.aboutTitle': 'About the community',
+  'community.descriptionMore': 'Show more',
+  'community.descriptionLess': 'Show less',
   'communities.impactTitle': 'Our impact',
   'communities.democracyScore': 'Democracy Score',
   'communities.region': 'Region',

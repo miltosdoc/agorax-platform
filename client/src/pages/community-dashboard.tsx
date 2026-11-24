@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect } from 'react';
+import { CommunityDescription } from '@/components/community/CommunityDescription';
 import { Link, useLocation, useParams, useSearch } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCommunityMembership } from '@/hooks/use-community-membership';
@@ -352,7 +353,9 @@ export default function CommunityDashboardPage() {
             <p className="mt-1 text-sm text-ink-faint">{governanceLabel}</p>
           </div>
         </div>
-        {(community.tagline || description) && <p className="mt-4 max-w-prose text-base leading-relaxed text-ink-soft">{community.tagline || description}</p>}
+        {community.tagline
+          ? <p className="mt-4 max-w-prose text-base leading-relaxed text-ink-soft">{community.tagline}</p>
+          : description && <CommunityDescription text={description} className="mt-4" />}
         <div className="mt-5 flex flex-wrap items-center gap-2">
           {user && !isMember && myInvite ? <Button className="min-h-11 rounded-xl" onClick={() => setLocation(`/invite/${myInvite.token}`)} data-testid="community-accept-invite"><MailOpen className="mr-2 h-4 w-4" />{t('community.invite_accept')}</Button> : joinAction}
           {isMember && <Badge className="min-h-8 rounded-full bg-kyanos-wash text-kyanos" variant="secondary">{t('membership.member')}</Badge>}
