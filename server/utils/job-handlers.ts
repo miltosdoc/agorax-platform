@@ -450,6 +450,11 @@ async function handleRemovalVoteSweep(_payload: JobPayload): Promise<void> {
   const { sweepRemovalVotes } = await import('./member-removal');
   const settled = await sweepRemovalVotes();
   if (settled > 0) console.log(`[removal] settled ${settled} removal vote(s) past their deadline`);
+  // Group endorsements ride on the same quarter-hour backstop: like removal
+  // votes they settle whenever someone looks, and this catches the rest.
+  const { sweepEndorsements } = await import('./community-groups');
+  const endorsed = await sweepEndorsements();
+  if (endorsed > 0) console.log(`[groups] settled ${endorsed} endorsement(s) past their deadline`);
 }
 
 async function handleChainAnchor(_payload: JobPayload): Promise<void> {

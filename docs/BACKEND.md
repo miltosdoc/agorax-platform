@@ -195,12 +195,6 @@ shared/
 - `result` (JSONB), `error`, `retryCount`, `maxRetries` (default 3)
 - `createdAt`, `startedAt`, `completedAt`
 
-**groups** — User groups (Ομάδες)
-- `id` (PK), `name`, `creatorId` → users.id, `createdAt`
-
-**group_members** — Group membership
-- `id` (PK), `groupId` → groups.id, `userId` → users.id, `joinedAt`
-- Unique constraint: (groupId, userId)
 
 ---
 

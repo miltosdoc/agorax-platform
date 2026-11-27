@@ -36,6 +36,7 @@ import {
 } from '../utils/member-removal';
 import { logAdminAction } from '../utils/admin-action-logger';
 import { registerDiscordRoutes } from './discord';
+import { registerCommunityGroupRoutes } from './community-groups';
 import { getCommunityJoinStatus } from '@shared/community-membership';
 import { ACTIVE_PROPOSAL_STATES } from '@shared/activity-feed';
 import {
@@ -52,6 +53,9 @@ import {
 export function registerCommunitiesRoutes(app: Express): void {
   // Discord sign-in and each community's Discord channel (routers/discord.ts).
   registerDiscordRoutes(app);
+  // Thematic groups, registered here for the same reason as Discord: routes.ts
+  // carries uncommitted work that should not ride along.
+  registerCommunityGroupRoutes(app);
 
   // Pin or unpin a community to the top of the viewer's own lists.
   app.put('/api/communities/:id/pin', requireAuth, async (req: any, res: Response) => {
@@ -236,7 +240,12 @@ export function registerCommunitiesRoutes(app: Express): void {
   });
   app.post("/api/communities", requireAuth, async (req: any, res) => {
     try {
-      const communitySettings = sanitizeCommunityCreateInput(req.body);
+      let communitySettings;
+      try {
+        communitySettings = sanitizeCommunityCreateInput(req.body);
+      } catch (validationError: any) {
+        return res.status(400).json({ message: validationError?.message || "Invalid community settings" });
+      }
       const community = await communityRepo.createCommunity({
         ...communitySettings,
         creatorId: req.user.id,

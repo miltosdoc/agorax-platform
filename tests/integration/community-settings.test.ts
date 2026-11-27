@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   COMMUNITY_GOVERNANCE_MODELS,
   COMMUNITY_TYPES,
+  PACE_PRESETS,
   sanitizeCommunityCreateInput,
   sanitizeCommunityUpdateInput,
   constitutionKinds,
@@ -85,6 +86,8 @@ describe('community settings contract', () => {
       electionNominationsEnabled: true,
       pollSuggestionsEnabled: true,
       constitutionScope: 'all',
+      groupsEnabled: false,
+      groupCreationPolicy: 'all_members',
     });
   });
 
@@ -131,6 +134,8 @@ describe('community settings contract', () => {
       electionNominationsEnabled: true,
       pollSuggestionsEnabled: true,
       constitutionScope: 'all',
+      groupsEnabled: false,
+      groupCreationPolicy: 'all_members',
     });
   });
 
@@ -144,6 +149,29 @@ describe('community settings contract', () => {
     expect(constitutionKinds(undefined)).toEqual(['statute', 'decision', 'election']);
   });
 
+  it('fills timing and majorities from the walkthrough pace, but explicit values win', () => {
+    const careful = sanitizeCommunityCreateInput({ name: 'Σύλλογος', pace: 'careful' });
+    expect(careful.votingHours).toBe(PACE_PRESETS.careful.votingHours);
+    expect(careful.statuteMajority).toBe('three_quarters');
+    expect(careful.statuteMinParticipationPct).toBe('20');
+    const overridden = sanitizeCommunityCreateInput({ name: 'Σύλλογος', pace: 'fast', votingHours: 100 });
+    expect(overridden.votingHours).toBe(100);
+    expect(overridden.deliberationMinHours).toBe(PACE_PRESETS.fast.deliberationMinHours);
+    expect(() => sanitizeCommunityCreateInput({ name: 'x', pace: 'warp' })).toThrow('Invalid pace');
+    // The balanced preset is the platform default, nothing more.
+    const balanced = sanitizeCommunityCreateInput({ name: 'x', pace: 'balanced' });
+    const plain = sanitizeCommunityCreateInput({ name: 'x' });
+    expect(balanced).toEqual(plain);
+  });
+
+  it('keeps group creation open to all members unless a managed community restricts it', () => {
+    expect(sanitizeCommunityCreateInput({ name: 'x', type: 'autonomous', groupsEnabled: true, groupCreationPolicy: 'admins' }))
+      .toMatchObject({ groupsEnabled: true, groupCreationPolicy: 'all_members' });
+    expect(sanitizeCommunityCreateInput({ name: 'x', type: 'managed', groupsEnabled: 'true', groupCreationPolicy: 'admins' }))
+      .toMatchObject({ groupsEnabled: true, groupCreationPolicy: 'admins' });
+    expect(() => sanitizeCommunityCreateInput({ name: 'x', type: 'managed', groupCreationPolicy: 'founder' })).toThrow();
+  });
+
   it('derives the governance model from the type on update, and never from input', () => {
     // A community that switches type must not keep a stored model describing
     // the type it just left.
@@ -152,7 +180,7 @@ describe('community settings contract', () => {
     expect(sanitizeCommunityUpdateInput({ type: 'autonomous' }))
       // Turning autonomous dissolves the admin team, so a restriction that
       // named it is cleared in the same patch rather than left dangling.
-      .toEqual({ type: 'autonomous', governanceModel: 'no_admin', proposalPolicy: 'all_members' });
+      .toEqual({ type: 'autonomous', governanceModel: 'no_admin', proposalPolicy: 'all_members', groupCreationPolicy: 'all_members' });
     expect(sanitizeCommunityUpdateInput({ governanceModel: 'admin_team' })).toEqual({});
   });
 

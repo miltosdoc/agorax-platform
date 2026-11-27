@@ -301,6 +301,10 @@ export const communities = pgTable("communities", {
   // What the community's constitution gathers from its votes (migration
   // 0059) — see CONSTITUTION_SCOPES in shared/community-settings.ts.
   constitutionScope: text("constitution_scope").notNull().default("all"),
+  // Thematic groups (migration 0069): off until the community opts in.
+  // Who may open one: all_members | admins (managed only).
+  groupsEnabled: boolean("groups_enabled").notNull().default(false),
+  groupCreationPolicy: text("group_creation_policy").notNull().default("all_members"),
 
   // Democracy score (computed, shows how democratic the community governance is)
   democracyScore: numeric("democracy_score"),
@@ -491,6 +495,11 @@ export const proposals = pgTable("proposals", {
   id: serial("id").primaryKey(),
   communityId: integer("community_id").notNull().references(() => communities.id),
   authorId: integer("author_id").notNull().references(() => users.id),
+  // Set when the proposal came from a thematic group's endorsed topic
+  // (migration 0070). No FK in drizzle to keep table init order simple; the
+  // database has ON DELETE SET NULL on both.
+  originGroupId: integer("origin_group_id"),
+  originEndorsementId: integer("origin_endorsement_id"),
 
   // Core content (Προβούλευμα = question + solution)
   question: text("question").notNull(),       // Το Ερώτημα
@@ -1988,6 +1997,10 @@ export const communityPosts = pgTable("community_posts", {
   // discussion it came from.
   promotedProposalId: integer("promoted_proposal_id").references(() => proposals.id, { onDelete: "set null" }),
 
+  // The thematic group this topic belongs to (migration 0070); null = the
+  // community's general forum.
+  groupId: integer("group_id").references((): any => communityGroups.id, { onDelete: "set null" }),
+
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -2015,6 +2028,67 @@ export const communityPostFlags = pgTable("community_post_flags", {
 }, (table) => ({
   communityPostFlagUnique: uniqueIndex('community_post_flag_unique').on(table.postId, table.userId),
 }));
+
+// ─── Thematic groups (ομάδες) ───────────────────────────────────────────────
+// A group discusses; the community votes. See migration 0070 and
+// shared/group-endorsement.ts for the 50%+1-of-members rule.
+export const communityGroups = pgTable("community_groups", {
+  id: serial("id").primaryKey(),
+  communityId: integer("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  emoji: text("emoji"),
+  createdBy: integer("created_by").notNull().references(() => users.id),
+  archivedAt: timestamp("archived_at"),
+  lastActivityAt: timestamp("last_activity_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const communityGroupMembers = pgTable("community_group_members", {
+  id: serial("id").primaryKey(),
+  groupId: integer("group_id").notNull().references(() => communityGroups.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role").notNull().default("member"), // 'member' | 'coordinator'
+  joinedAt: timestamp("joined_at").notNull().defaultNow(),
+}, (table) => ({
+  communityGroupMemberUnique: uniqueIndex('community_group_member_unique').on(table.groupId, table.userId),
+}));
+
+export const communityPostStances = pgTable("community_post_stances", {
+  id: serial("id").primaryKey(),
+  postId: integer("post_id").notNull().references(() => communityPosts.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  stance: text("stance").notNull(), // 'agree' | 'disagree' | 'unsure'
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => ({
+  communityPostStanceUnique: uniqueIndex('community_post_stance_unique').on(table.postId, table.userId),
+}));
+
+export const groupEndorsements = pgTable("group_endorsements", {
+  id: serial("id").primaryKey(),
+  groupId: integer("group_id").notNull().references(() => communityGroups.id, { onDelete: "cascade" }),
+  postId: integer("post_id").notNull().references(() => communityPosts.id, { onDelete: "cascade" }),
+  openedBy: integer("opened_by").notNull().references(() => users.id),
+  openedAt: timestamp("opened_at").notNull().defaultNow(),
+  closesAt: timestamp("closes_at").notNull(),
+  eligibleCount: integer("eligible_count").notNull(),
+  status: text("status").notNull().default("open"), // 'open' | 'passed' | 'failed' | 'withdrawn'
+  settledAt: timestamp("settled_at"),
+});
+
+export const groupEndorsementVoters = pgTable("group_endorsement_voters", {
+  id: serial("id").primaryKey(),
+  endorsementId: integer("endorsement_id").notNull().references(() => groupEndorsements.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  choice: text("choice"), // null until voted; 'yes' | 'no' | 'abstain'
+  note: text("note"),
+  votedAt: timestamp("voted_at"),
+}, (table) => ({
+  groupEndorsementVoterUnique: uniqueIndex('group_endorsement_voter_unique').on(table.endorsementId, table.userId),
+}));
+
+export type CommunityGroup = InferSelectModel<typeof communityGroups>;
+export type GroupEndorsement = InferSelectModel<typeof groupEndorsements>;
 
 export type CommunityPost = InferSelectModel<typeof communityPosts>;
 export type InsertCommunityPost = InferInsertModel<typeof communityPosts>;

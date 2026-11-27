@@ -38,6 +38,7 @@ import { useTranslation } from '@/hooks/use-translation';
 import { CommunityLibrary } from '@/components/community/CommunityLibrary';
 import { CommunityConstitution } from '@/components/community/CommunityConstitution';
 import { CommunityForum } from '@/components/community/CommunityForum';
+import { CommunityGroups } from '@/components/community/CommunityGroups';
 import { RemovalPanel, RemoveMemberButton, useRemovalOverview } from '@/components/community/MemberRemoval';
 import { removalModeFor } from '@shared/member-removal';
 import ShareButton from '@/components/ShareButton';
@@ -93,11 +94,11 @@ export default function CommunityDashboardPage() {
   // Honor ?tab=… so shared links (e.g. conference invites) land on the right tab
   const [activeTab, setActiveTab] = useState<string>(() => {
     const tab = new URLSearchParams(window.location.search).get('tab');
-    return ['overview', 'forum', 'proposals', 'constitution', 'library', 'meetings', 'members', 'about', 'merge'].includes(tab ?? '') ? tab! : 'overview';
+    return ['overview', 'forum', 'groups', 'proposals', 'constitution', 'library', 'meetings', 'members', 'about', 'merge'].includes(tab ?? '') ? tab! : 'overview';
   });
   useEffect(() => {
     const tab = new URLSearchParams(urlSearch).get('tab');
-    setActiveTab(['overview', 'forum', 'proposals', 'constitution', 'library', 'meetings', 'members', 'about', 'merge'].includes(tab ?? '') ? tab! : 'overview');
+    setActiveTab(['overview', 'forum', 'groups', 'proposals', 'constitution', 'library', 'meetings', 'members', 'about', 'merge'].includes(tab ?? '') ? tab! : 'overview');
   }, [communityId, urlSearch]);
   const [allCommunities, setAllCommunities] = useState<CommunityForMerge[]>([]);
   const [members, setMembers] = useState<CommunityMember[] | null>(null);
@@ -367,6 +368,7 @@ export default function CommunityDashboardPage() {
         <TabsList className="mb-5 flex h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1">
           <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="overview">{t('community.now')}</TabsTrigger>
           <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="forum">{t('community.tab_forum')}</TabsTrigger>
+          {((community as any).groupsEnabled || activeTab === 'groups') && <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="groups" data-testid="tab-groups">{t('groups.tab')}</TabsTrigger>}
           <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="proposals">{t('community.tab_proposals')}</TabsTrigger>
           <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="library">{t('community.tab_library')}</TabsTrigger>
           <TabsTrigger className="min-h-11 rounded-lg px-4 text-sm" value="meetings">{t('community.liveAction')}</TabsTrigger>
@@ -403,7 +405,25 @@ export default function CommunityDashboardPage() {
             communityId={parseInt(communityId!, 10)}
             isMember={isMember}
             canManage={!!canManageSettings}
+            onOpenGroup={(groupId) => {
+              const url = new URL(window.location.href);
+              url.searchParams.set('group', String(groupId));
+              url.searchParams.delete('post');
+              window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+              changeTab('groups');
+            }}
           />
+        </TabsContent>
+
+        <TabsContent value="groups">
+          {activeTab === 'groups' && (
+            <CommunityGroups
+              key={new URLSearchParams(window.location.search).get('group') ?? 'list'}
+              communityId={parseInt(communityId!, 10)}
+              isMember={isMember}
+              canManage={!!canManageSettings}
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="constitution">

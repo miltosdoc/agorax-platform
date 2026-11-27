@@ -53,6 +53,7 @@ export const SETTING_LABEL_KEYS: Record<GovernableSettingKey, string> = {
   electionNominationsEnabled: 'community.rule_election_nominations',
   pollSuggestionsEnabled: 'community.rule_poll_suggestions',
   constitutionScope: 'community.constitution_scope',
+  groupsEnabled: 'community.groups_enabled',
 };
 
 /**

@@ -14,6 +14,7 @@ import { communityMembers, type User } from '@shared/schema';
 import {
   COMMUNITY_JOIN_POLICIES, COMMUNITY_PROPOSAL_POLICIES, COMMUNITY_SORTITION_MODES,
   COMMUNITY_SYNTHESIS_MODES, COMMUNITY_TYPES, COMMUNITY_VISIBILITY_LEVELS, CONSTITUTION_SCOPES,
+  COMMUNITY_GROUP_CREATION_POLICIES, COMMUNITY_PACES,
 } from '@shared/community-settings';
 import { MAJORITY_RULES, PROPOSAL_KINDS, kindCollectsOptions, proposalKindOf } from '@shared/proposal-kinds';
 import { articleSectionsFor } from '@shared/statute-articles';
@@ -95,7 +96,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   type: 'object', properties, required, additionalProperties: false,
 });
 
-const COMMUNITY_ID = integer('The community (ομάδα / κοινότητα) id.');
+const COMMUNITY_ID = integer('The community (κοινότητα) id.');
 const PROPOSAL_ID = integer('The proposal (θέμα / πρόταση) id.');
 
 // ─── Community settings ─────────────────────────────────────────────────────
@@ -152,6 +153,9 @@ const COMMUNITY_SETTINGS: Record<string, unknown> = {
   pollMinHours: hours('Shortest voting period for a poll (default 24)'),
   pollMaxHours: hours('Longest voting period for a poll (default 336)'),
   constitutionScope: oneOf(CONSTITUTION_SCOPES, 'What the community\'s constitution page gathers from its decided votes. Default all.'),
+  groupsEnabled: boolean('Whether members may form thematic groups (ομάδες) inside the community. A group discusses one topic and '
+    + 'sends a proposal to the whole community once 50%+1 of its members endorse it; the community still votes. Default false.'),
+  groupCreationPolicy: oneOf(COMMUNITY_GROUP_CREATION_POLICIES, 'Who may create a thematic group: all_members (default) or admins (managed communities only).'),
 };
 const COMMUNITY_SETTING_KEYS = Object.keys(COMMUNITY_SETTINGS);
 
@@ -301,12 +305,16 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'create_community',
     title: 'Create a community',
-    description: 'Create a community (ομάδα / κοινότητα). The member becomes its founder. Only `name` is required; every other '
+    description: 'Create a community (κοινότητα). The member becomes its founder. Only `name` is required; every other '
       + 'setting has the default named in its description. In an autonomous community the governance settings can later be '
       + 'changed only by member vote, so set them here; in a managed one the founder and admins can edit them at any time.',
-    inputSchema: object(COMMUNITY_SETTINGS, ['name']),
+    inputSchema: object({
+      ...COMMUNITY_SETTINGS,
+      pace: oneOf(COMMUNITY_PACES, 'Shortcut used by the app\'s creation walkthrough: fast | balanced (the defaults) | careful. Fills the '
+        + 'phase durations, voting ranges, majorities and quorums you leave out; any of those you pass explicitly wins.'),
+    }, ['name']),
     handler: async (ctx, args) => {
-      const community = await api(ctx, 'POST', '/api/communities', { json: pick(args, COMMUNITY_SETTING_KEYS) });
+      const community = await api(ctx, 'POST', '/api/communities', { json: pick(args, [...COMMUNITY_SETTING_KEYS, 'pace']) });
       return { ...community, url: communityUrl(ctx, community.id) };
     },
   },
@@ -342,6 +350,42 @@ export const TOOLS: ToolDefinition[] = [
     }, ['community_id']),
     handler: async (ctx, args) =>
       api(ctx, 'POST', `/api/communities/${id(args, 'community_id')}/members`, { json: pick(args, ['message']) }),
+  },
+  {
+    name: 'list_groups',
+    title: 'List thematic groups',
+    description: 'The thematic groups (ομάδες) of a community: rooms where members discuss one topic. A group discusses; the '
+      + 'community votes. A group topic goes to the community as a proposal once 50%+1 of the group members endorse it '
+      + '(the endorsement vote is cast by members in the app). Shows whether groups are on and whether the member may create one.',
+    readOnly: true,
+    inputSchema: object({ community_id: COMMUNITY_ID }, ['community_id']),
+    handler: async (ctx, args) => api(ctx, 'GET', `/api/communities/${id(args, 'community_id')}/groups`),
+  },
+  {
+    name: 'create_group',
+    title: 'Create a thematic group',
+    description: 'Create a thematic group (ομάδα) in a community that has groups turned on. The member becomes its coordinator. '
+      + 'Confirm the name with the member first: the group is visible to everyone who can read the community.',
+    inputSchema: object({
+      community_id: COMMUNITY_ID,
+      name: string('The group name, up to 60 characters.', { maxLength: 60 }),
+      description: string('What the group discusses, up to 500 characters.', { maxLength: 500 }),
+      emoji: string('One emoji shown beside the name.'),
+    }, ['community_id', 'name']),
+    handler: async (ctx, args) =>
+      api(ctx, 'POST', `/api/communities/${id(args, 'community_id')}/groups`, { json: pick(args, ['name', 'description', 'emoji']) }),
+  },
+  {
+    name: 'join_group',
+    title: 'Join a thematic group',
+    description: 'Join a thematic group of a community the member belongs to. Posting, replying and taking stances in a group '
+      + 'need membership of it.',
+    inputSchema: object({
+      community_id: COMMUNITY_ID,
+      group_id: integer('The group id, from list_groups.'),
+    }, ['community_id', 'group_id']),
+    handler: async (ctx, args) =>
+      api(ctx, 'POST', `/api/communities/${id(args, 'community_id')}/groups/${id(args, 'group_id')}/join`),
   },
   {
     name: 'create_community_invite',
@@ -628,15 +672,19 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'list_forum_topics',
     title: 'List forum topics',
-    description: 'The topics of a community\'s forum (νήμα / φόρουμ), liveliest first, pinned ones on top.',
+    description: 'The topics of a community\'s forum (νήμα / φόρουμ), liveliest first, pinned ones on top. Each topic names '
+      + 'its thematic group (ομάδα), if any, and the members\' stances (agree / disagree / unsure).',
     readOnly: true,
     inputSchema: object({
       community_id: COMMUNITY_ID,
+      group_id: integer('Only the topics of this thematic group (from list_groups).'),
       limit: integer('How many topics (default 20).'),
       offset: integer('How many to skip, for paging.'),
     }, ['community_id']),
     handler: async (ctx, args) =>
-      api(ctx, 'GET', `/api/communities/${id(args, 'community_id')}/posts`, { query: { limit: args.limit, offset: args.offset } }),
+      api(ctx, 'GET', `/api/communities/${id(args, 'community_id')}/posts`, {
+        query: { limit: args.limit, offset: args.offset, group: args.group_id },
+      }),
   },
   {
     name: 'get_forum_topic',
@@ -660,11 +708,12 @@ export const TOOLS: ToolDefinition[] = [
       title: string('The topic title, up to 140 characters.', { maxLength: 140 }),
       content: string('The opening post, up to 8,000 characters.', { maxLength: 8000 }),
       pinned: boolean('Pin the topic to the top of the forum (founder or admin only).'),
+      group_id: integer('Post inside this thematic group (from list_groups). The member must have joined the group.'),
     }, ['community_id', 'title', 'content']),
     handler: async (ctx, args) => {
       const communityId = id(args, 'community_id');
       const topic = await api(ctx, 'POST', `/api/communities/${communityId}/posts`, {
-        json: { title: text(args, 'title'), content: text(args, 'content') },
+        json: { title: text(args, 'title'), content: text(args, 'content'), ...(args.group_id != null ? { groupId: Number(args.group_id) } : {}) },
       });
       const out: Record<string, unknown> = { ...topic, url: topicUrl(ctx, communityId, topic.id) };
       if (args.pinned === true) {

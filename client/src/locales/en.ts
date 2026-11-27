@@ -4,6 +4,7 @@
 import type { TranslationDictionary } from '../lib/i18n-types';
 import { redesignShellEn } from './redesign-shell';
 import { redesignCommunityEn } from './redesign-community';
+import { communityGroupsEn } from './community-groups';
 import { redesignSurveysEn } from './redesign-surveys';
 import { redesignFeedEn } from './redesign-feed';
 
@@ -2437,6 +2438,7 @@ const en: TranslationDictionary = {
   'community.rule_poll_suggestions_help': 'Whether a poll may open with a phase in which members add answers.',
   ...(redesignShellEn as TranslationDictionary),
   ...(redesignCommunityEn as TranslationDictionary),
+  ...(communityGroupsEn as TranslationDictionary),
   ...(redesignSurveysEn as TranslationDictionary),
   ...(redesignFeedEn as TranslationDictionary),
   ...(redesignMediaEn as TranslationDictionary),

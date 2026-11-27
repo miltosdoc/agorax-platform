@@ -35,6 +35,7 @@ import { MediaStudioPanel } from '@/components/proposal/MediaStudioPanel';
 import { ProposalMediaPreview } from '@/components/proposal/ProposalMediaPreview';
 import VotePanel, { type VoteResults } from '@/components/voting/VotePanel';
 import StatusBadge from '@/components/proposal/StatusBadge';
+import { GroupOrigin } from '@/components/proposal/GroupOrigin';
 import { useTranslation } from '@/hooks/use-translation';
 import { AIValidationBadge } from '@/components/proposal/AIValidationBadge';
 import { kindAllowsDeliberation, kindCollectsOptions, proposalKindOf } from '@shared/proposal-kinds';
@@ -435,6 +436,7 @@ export default function ProposalDetailPage() {
             </div>
           </header>
 
+      <GroupOrigin proposalId={proposal.id} />
       <NextActionPanel status={proposal.status} proposalId={proposal.id} userIsAuthor={userIsAuthor} communityId={proposal.communityId} canParticipate={canParticipate} kind={kind} onNavigate={navigateToAction} onSubmitDraft={handleSubmitDraft} submittingDraft={submittingDraft} draftSubmitError={draftSubmitError} />
       {['author_review', 'community_signal'].includes(proposal.status) && (proposal as any).phaseDeadline && <div className="mb-6"><PhaseCountdown deadline={(proposal as any).phaseDeadline} /></div>}
       {/* While the LLM is scoring (status='review'), tell the user what's

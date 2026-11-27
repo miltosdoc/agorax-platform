@@ -16,7 +16,7 @@ const INSTRUCTIONS = [
   'AgoraX (Αγορά) is a deliberative-democracy platform. This connection acts as one member — call whoami to see which —',
   'and everything it creates is authored by them and visible to the communities concerned.',
   '',
-  'Vocabulary: a community (ομάδα / κοινότητα) holds proposals (θέματα), a forum (νήμα) and a library (βιβλιοθήκη).',
+  'Vocabulary: a community (κοινότητα) holds proposals (θέματα), a forum (νήμα) and a library (βιβλιοθήκη); a thematic group (ομάδα) is a topic room inside a community, where members discuss and endorse proposals for the whole community.',
   'A proposal is one of four kinds — decision, statute (καταστατικό), election, poll (δημοσκόπηση) — and reaches the',
   'ballot either through deliberation (διαβούλευση: amendments, or collected answers/candidates) or directly.',
   '',

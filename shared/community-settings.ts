@@ -102,6 +102,55 @@ export type CommunityJoinPolicy = typeof COMMUNITY_JOIN_POLICIES[number];
 export const COMMUNITY_VISIBILITY_LEVELS = ['public', 'members'] as const;
 export type CommunityVisibilityLevel = typeof COMMUNITY_VISIBILITY_LEVELS[number];
 
+// Thematic groups (ομάδες) inside a community. Off by default: a quiet forum
+// split into rooms makes every room feel empty, so a community opts in.
+// Who may open a new group — every member, or only the admin team (managed).
+export const COMMUNITY_GROUP_CREATION_POLICIES = ['all_members', 'admins'] as const;
+export type CommunityGroupCreationPolicy = typeof COMMUNITY_GROUP_CREATION_POLICIES[number];
+
+/**
+ * The pace a founder picks in the creation walkthrough. One plain question
+ * stands in for a dozen durations, majorities and quorums; the advanced
+ * settings page still shows (and lets them change) every value it sets.
+ * 'balanced' is exactly the platform defaults.
+ */
+export const COMMUNITY_PACES = ['fast', 'balanced', 'careful'] as const;
+export type CommunityPace = typeof COMMUNITY_PACES[number];
+
+export const PACE_PRESETS: Record<CommunityPace, {
+  authorReviewHours: number; communitySignalHours: number; votingHours: number; finalReviewHours: number;
+  deliberationMinHours: number; deliberationMaxHours: number;
+  votingMinHours: number; votingMaxHours: number; decisionMajority: MajorityRule; minParticipationPct: string;
+  statuteMinHours: number; statuteMaxHours: number; statuteMajority: MajorityRule; statuteMinParticipationPct: string;
+  electionMinHours: number; electionMaxHours: number; electionMinParticipationPct: string;
+  pollMinHours: number; pollMaxHours: number;
+}> = {
+  fast: {
+    authorReviewHours: 24, communitySignalHours: 24, votingHours: 72, finalReviewHours: 12,
+    deliberationMinHours: 12, deliberationMaxHours: 168,
+    votingMinHours: 12, votingMaxHours: 168, decisionMajority: 'simple', minParticipationPct: '0',
+    statuteMinHours: 48, statuteMaxHours: 336, statuteMajority: 'two_thirds', statuteMinParticipationPct: '0',
+    electionMinHours: 24, electionMaxHours: 168, electionMinParticipationPct: '0',
+    pollMinHours: 12, pollMaxHours: 168,
+  },
+  balanced: {
+    authorReviewHours: 72, communitySignalHours: 48, votingHours: 168, finalReviewHours: 24,
+    deliberationMinHours: 24, deliberationMaxHours: 336,
+    votingMinHours: 24, votingMaxHours: 720, decisionMajority: 'simple', minParticipationPct: '0',
+    statuteMinHours: 72, statuteMaxHours: 720, statuteMajority: 'two_thirds', statuteMinParticipationPct: '0',
+    electionMinHours: 48, electionMaxHours: 336, electionMinParticipationPct: '0',
+    pollMinHours: 24, pollMaxHours: 336,
+  },
+  careful: {
+    authorReviewHours: 120, communitySignalHours: 96, votingHours: 336, finalReviewHours: 48,
+    deliberationMinHours: 72, deliberationMaxHours: 720,
+    votingMinHours: 72, votingMaxHours: 720, decisionMajority: 'simple', minParticipationPct: '10',
+    statuteMinHours: 168, statuteMaxHours: 1440, statuteMajority: 'three_quarters', statuteMinParticipationPct: '20',
+    electionMinHours: 120, electionMaxHours: 720, electionMinParticipationPct: '10',
+    pollMinHours: 48, pollMaxHours: 720,
+  },
+};
+
 export interface CommunitySettingsInput {
   name?: unknown;
   description?: unknown;
@@ -145,6 +194,9 @@ export interface CommunitySettingsInput {
   pollMinHours?: unknown;
   pollMaxHours?: unknown;
   constitutionScope?: unknown;
+  groupsEnabled?: unknown;
+  groupCreationPolicy?: unknown;
+  pace?: unknown;
 }
 
 // Sanitized community settings — narrow literal types instead of the wide
@@ -193,6 +245,8 @@ export interface CommunityCreateSettings {
   pollMinHours: number;
   pollMaxHours: number;
   constitutionScope: ConstitutionScope;
+  groupsEnabled: boolean;
+  groupCreationPolicy: CommunityGroupCreationPolicy;
 }
 
 export type CommunityUpdateSettings = Partial<CommunityCreateSettings>;
@@ -239,6 +293,8 @@ const DEFAULT_COMMUNITY_SETTINGS = {
   pollMinHours: 24,
   pollMaxHours: 336,
   constitutionScope: 'all',
+  groupsEnabled: false,
+  groupCreationPolicy: 'all_members',
 } as const;
 
 /**
@@ -369,7 +425,11 @@ function booleanValue(value: unknown, fallback: boolean): boolean {
   return optionalBoolean(value) ?? fallback;
 }
 
-export function sanitizeCommunityCreateInput(input: CommunitySettingsInput): CommunityCreateSettings {
+export function sanitizeCommunityCreateInput(raw: CommunitySettingsInput): CommunityCreateSettings {
+  // A pace from the walkthrough fills in the timing and majority fields the
+  // caller left out; anything sent explicitly still wins.
+  const pace = optionalEnumValue(raw.pace, COMMUNITY_PACES, 'Invalid pace');
+  const input: CommunitySettingsInput = pace ? { ...PACE_PRESETS[pace], ...stripUndefined(raw) } : raw;
   const name = requiredString(input.name, 'Community name is required');
   const description = optionalString(input.description);
   const type = enumValue(input.type, COMMUNITY_TYPES, DEFAULT_COMMUNITY_SETTINGS.type, 'Invalid community type');
@@ -425,7 +485,16 @@ export function sanitizeCommunityCreateInput(input: CommunitySettingsInput): Com
     electionNominationsEnabled: booleanValue(input.electionNominationsEnabled, DEFAULT_COMMUNITY_SETTINGS.electionNominationsEnabled),
     pollSuggestionsEnabled: booleanValue(input.pollSuggestionsEnabled, DEFAULT_COMMUNITY_SETTINGS.pollSuggestionsEnabled),
     constitutionScope: enumValue(input.constitutionScope, CONSTITUTION_SCOPES, DEFAULT_COMMUNITY_SETTINGS.constitutionScope, 'Invalid constitution scope'),
+    groupsEnabled: booleanValue(input.groupsEnabled, DEFAULT_COMMUNITY_SETTINGS.groupsEnabled),
+    // An autonomous community has no admins to reserve group creation for.
+    groupCreationPolicy: type === 'managed'
+      ? enumValue(input.groupCreationPolicy, COMMUNITY_GROUP_CREATION_POLICIES, DEFAULT_COMMUNITY_SETTINGS.groupCreationPolicy, 'Invalid group creation policy')
+      : 'all_members',
   };
+}
+
+function stripUndefined(input: CommunitySettingsInput): CommunitySettingsInput {
+  return Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== null && v !== '')) as CommunitySettingsInput;
 }
 
 /**
@@ -553,6 +622,12 @@ export function sanitizeCommunityUpdateInput(input: CommunitySettingsInput): Com
   }
   const constitutionScope = optionalEnumValue(input.constitutionScope, CONSTITUTION_SCOPES, 'Invalid constitution scope');
   if (constitutionScope !== undefined) updates.constitutionScope = constitutionScope;
+
+  const groupsEnabled = optionalBoolean(input.groupsEnabled);
+  if (groupsEnabled !== undefined) updates.groupsEnabled = groupsEnabled;
+  const groupCreationPolicy = optionalEnumValue(input.groupCreationPolicy, COMMUNITY_GROUP_CREATION_POLICIES, 'Invalid group creation policy');
+  if (groupCreationPolicy !== undefined) updates.groupCreationPolicy = groupCreationPolicy;
+  if (type === 'autonomous') updates.groupCreationPolicy = 'all_members';
 
   // Only catches a self-contradictory pair sent together. A partial update
   // that crosses the *stored* bound is caught by assertCommunityRanges(),

@@ -21,6 +21,8 @@ import {
 } from '../../shared/schema';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { shouldHideByFlags, type FlagDirection, type FlagTally } from '../../shared/forum-moderation';
+import type { TopicStance } from '../../shared/group-endorsement';
+import { groupNames, stanceTallies, type StanceTally } from '../utils/community-groups';
 
 export interface ForumAuthor {
   id: number;
@@ -49,6 +51,11 @@ export interface ForumPostView {
   hiddenReason: string | null;
   hiddenByMembers: boolean;
   promotedProposalId: number | null;
+  /** The thematic group the topic belongs to; null = the general forum. */
+  groupId: number | null;
+  group: { id: number; name: string; emoji: string | null } | null;
+  stances: StanceTally;
+  yourStance: TopicStance | null;
   lastActivityAt: string;
   createdAt: string;
   editedAt: string | null;
@@ -87,7 +94,10 @@ export class CommunityForumRepository {
    */
   private toView(
     row: Row,
-    ctx: { vote?: 'up' | 'down' | null; flag?: FlagDirection | null; tally?: FlagTally },
+    ctx: {
+      vote?: 'up' | 'down' | null; flag?: FlagDirection | null; tally?: FlagTally;
+      group?: { name: string; emoji: string | null } | null; stances?: StanceTally; stance?: TopicStance | null;
+    },
   ): ForumPostView {
     const removed: 'hidden' | 'deleted' | null =
       row.deletedAt ? 'deleted' : row.hiddenAt ? 'hidden' : null;
@@ -112,6 +122,10 @@ export class CommunityForumRepository {
       hiddenReason: removed === 'hidden' ? row.hiddenReason ?? null : null,
       hiddenByMembers: removed === 'hidden' && row.hiddenBy == null,
       promotedProposalId: row.promotedProposalId ?? null,
+      groupId: row.groupId ?? null,
+      group: row.groupId && ctx.group ? { id: row.groupId, ...ctx.group } : null,
+      stances: ctx.stances ?? { agree: 0, disagree: 0, unsure: 0 },
+      yourStance: ctx.stance ?? null,
       lastActivityAt: iso(row.lastActivityAt),
       createdAt: iso(row.createdAt),
       // A post edited within the same second as its creation was not edited.
@@ -173,30 +187,45 @@ export class CommunityForumRepository {
 
   private async decorate(rows: Row[], userId?: number): Promise<ForumPostView[]> {
     const ids = rows.map(r => r.id);
-    const [tallies, marks] = await Promise.all([
+    const topicIds = rows.filter(r => r.parentId == null).map(r => r.id);
+    const groupIds = Array.from(new Set(rows.map(r => r.groupId).filter((g): g is number => g != null)));
+    const [tallies, marks, stances, groups] = await Promise.all([
       this.flagTallies(ids),
       this.viewerMarks(ids, userId),
+      stanceTallies(topicIds, userId),
+      groupNames(groupIds),
     ]);
     return rows.map(row => this.toView(row, {
       vote: marks.votes.get(row.id) ?? null,
       flag: marks.flags.get(row.id) ?? null,
       tally: tallies.get(row.id),
+      group: row.groupId ? groups.get(row.groupId) ?? null : null,
+      stances: stances.tallies.get(row.id),
+      stance: stances.mine.get(row.id) ?? null,
     }));
   }
 
   /** Topics of a community, liveliest first, pinned above everything. */
   async listTopics(
     communityId: number,
-    opts: { userId?: number; limit?: number; offset?: number } = {},
+    opts: { userId?: number; limit?: number; offset?: number; group?: number | 'general' } = {},
   ): Promise<{ topics: ForumPostView[]; total: number }> {
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
     const offset = Math.max(opts.offset ?? 0, 0);
+    // A group's own page shows its topics; 'general' is the forum outside
+    // any group; no filter is everything, each topic labelled with its group.
+    const where = and(
+      eq(communityPosts.communityId, communityId),
+      isNull(communityPosts.parentId),
+      opts.group === 'general' ? isNull(communityPosts.groupId)
+        : typeof opts.group === 'number' ? eq(communityPosts.groupId, opts.group) : undefined,
+    );
 
     const rows = await db
       .select({ post: communityPosts, author: this.authorColumns() })
       .from(communityPosts)
       .leftJoin(users, eq(users.id, communityPosts.authorId))
-      .where(and(eq(communityPosts.communityId, communityId), isNull(communityPosts.parentId)))
+      .where(where)
       .orderBy(desc(communityPosts.pinned), desc(communityPosts.lastActivityAt))
       .limit(limit)
       .offset(offset);
@@ -204,7 +233,7 @@ export class CommunityForumRepository {
     const [{ count }] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(communityPosts)
-      .where(and(eq(communityPosts.communityId, communityId), isNull(communityPosts.parentId)));
+      .where(where);
 
     const topics = await this.decorate(
       rows.map(r => ({ ...r.post, author: r.author })),
@@ -255,10 +284,10 @@ export class CommunityForumRepository {
     return row?.createdAt ?? null;
   }
 
-  async createTopic(communityId: number, authorId: number, title: string, content: string) {
+  async createTopic(communityId: number, authorId: number, title: string, content: string, groupId: number | null = null) {
     const [row] = await db
       .insert(communityPosts)
-      .values({ communityId, authorId, title, content })
+      .values({ communityId, authorId, title, content, groupId })
       .returning();
     return row;
   }

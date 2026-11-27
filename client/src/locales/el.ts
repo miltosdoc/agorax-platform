@@ -6,6 +6,7 @@ import { TranslationDictionary } from '../lib/i18n-types';
 import { redesignShellEl } from './redesign-shell';
 
 import { redesignCommunityEl } from './redesign-community';
+import { communityGroupsEl } from './community-groups';
 
 import { redesignSurveysEl } from './redesign-surveys';
 
@@ -2443,6 +2444,7 @@ const el: TranslationDictionary = {
   'community.rule_poll_suggestions_help': 'Αν ο συντάκτης μιας δημοσκόπησης μπορεί να ανοίξει φάση όπου τα μέλη προσθέτουν απαντήσεις.',
   ...(redesignShellEl as TranslationDictionary),
   ...(redesignCommunityEl as TranslationDictionary),
+  ...(communityGroupsEl as TranslationDictionary),
   ...(redesignSurveysEl as TranslationDictionary),
   ...(redesignFeedEl as TranslationDictionary),
   ...(redesignMediaEl as TranslationDictionary),

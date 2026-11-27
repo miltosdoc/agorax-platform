@@ -58,6 +58,9 @@ export const GOVERNABLE_SETTING_KEYS = [
   'pollSuggestionsEnabled',
   // What the constitution gathers (migration 0059).
   'constitutionScope',
+  // Thematic groups on or off (migration 0069). Creation policy is not here:
+  // with no admins every member may open a group.
+  'groupsEnabled',
 ] as const;
 export type GovernableSettingKey = typeof GOVERNABLE_SETTING_KEYS[number];
 
@@ -108,6 +111,7 @@ export const GOVERNABLE_SETTING_DESCRIPTORS: Record<GovernableSettingKey, Govern
   electionNominationsEnabled:    { key: 'electionNominationsEnabled',    type: 'boolean' },
   pollSuggestionsEnabled:        { key: 'pollSuggestionsEnabled',        type: 'boolean' },
   constitutionScope:             { key: 'constitutionScope',             type: 'enum',    allowed: CONSTITUTION_SCOPES },
+  groupsEnabled:                 { key: 'groupsEnabled',                 type: 'boolean' },
 };
 
 /**

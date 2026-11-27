@@ -26,6 +26,7 @@ import {
   ArrowLeft, ChevronUp, ChevronDown, EyeOff, Flag, MessageSquare, Pencil,
   Pin, PinOff, Send, Shield, Trash2, Undo2, Lightbulb,
 } from 'lucide-react';
+import { EndorsementPanel, StanceBar, type StanceTally, type TopicStance } from './GroupDiscussionTools';
 
 interface ForumAuthor {
   id: number;
@@ -53,6 +54,10 @@ interface ForumPost {
   hiddenReason: string | null;
   hiddenByMembers: boolean;
   promotedProposalId: number | null;
+  groupId: number | null;
+  group: { id: number; name: string; emoji: string | null } | null;
+  stances: StanceTally;
+  yourStance: TopicStance | null;
   lastActivityAt: string;
   createdAt: string;
   editedAt: string | null;
@@ -62,6 +67,10 @@ interface Props {
   communityId: number;
   isMember: boolean;
   canManage: boolean;
+  /** Inside a thematic group: show only its topics, and post into it. */
+  groupId?: number;
+  /** Opens a group's page when its badge on a topic is clicked. */
+  onOpenGroup?: (groupId: number) => void;
 }
 
 const authorName = (a: ForumAuthor | null, fallback: string) =>
@@ -75,7 +84,7 @@ function relativeDate(iso: string, locale: string) {
   });
 }
 
-export function CommunityForum({ communityId, isMember, canManage }: Props) {
+export function CommunityForum({ communityId, isMember, canManage, groupId, onOpenGroup }: Props) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -94,6 +103,9 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
   // είναι λάθος πληροφορία, όχι κενή.
   const [locked, setLocked] = useState(false);
   const [moderation, setModeration] = useState<'admins' | 'members'>('members');
+  // The server says who may write here: inside a group, that takes joining it.
+  const [listCanPost, setListCanPost] = useState(false);
+  const [threadCanPost, setThreadCanPost] = useState(false);
 
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
@@ -108,32 +120,35 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
   const setOpen = useCallback((id: number | null) => {
     setOpenId(id);
     const params = new URLSearchParams(window.location.search);
-    params.set('tab', 'forum');
+    params.set('tab', groupId ? 'groups' : 'forum');
+    if (groupId) params.set('group', String(groupId));
     if (id) params.set('post', String(id)); else params.delete('post');
     window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
-  }, []);
+  }, [groupId]);
 
   const loadTopics = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get(`/api/communities/${communityId}/posts`);
-      const data = res.data as { topics: ForumPost[]; total: number };
+      const res = await api.get(`/api/communities/${communityId}/posts${groupId ? `?group=${groupId}` : ''}`);
+      const data = res.data as { topics: ForumPost[]; total: number; canPost: boolean };
       setTopics(data.topics ?? []);
       setTotal(data.total ?? 0);
+      setListCanPost(!!data.canPost);
       setLocked(false);
     } catch (e: any) {
       setTopics([]);
       setLocked(e?.status === 403);
     }
     setLoading(false);
-  }, [communityId]);
+  }, [communityId, groupId]);
 
   const loadThread = useCallback(async (postId: number) => {
     setLoading(true);
     try {
       const res = await api.get(`/api/communities/${communityId}/posts/${postId}`);
-      const data = res.data as { topic: ForumPost; replies: ForumPost[]; moderation: 'admins' | 'members' };
+      const data = res.data as { topic: ForumPost; replies: ForumPost[]; moderation: 'admins' | 'members'; canPost: boolean };
       setThread({ topic: data.topic, replies: data.replies ?? [] });
+      setThreadCanPost(!!data.canPost);
       setModeration(data.moderation ?? 'members');
     } catch {
       setThread(null);
@@ -164,7 +179,7 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
     setBusy(true);
     try {
       const res = await api.post(`/api/communities/${communityId}/posts`, {
-        title: newTitle.trim(), content: newContent.trim(),
+        title: newTitle.trim(), content: newContent.trim(), ...(groupId ? { groupId } : {}),
       });
       setNewTitle(''); setNewContent(''); setComposerOpen(false);
       setOpen((res.data as ForumPost).id);
@@ -267,6 +282,21 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
     navigate(`/proposals/new?community=${communityId}&fromPost=${topic.id}`);
   }
 
+  const canWrite = openId && thread ? threadCanPost : listCanPost;
+
+  function GroupBadge({ group }: { group: ForumPost['group'] }) {
+    if (!group || groupId) return null;
+    return (
+      <Badge
+        variant="secondary"
+        className={`shrink-0 ${onOpenGroup ? 'cursor-pointer' : ''}`}
+        onClick={(e) => { if (onOpenGroup) { e.stopPropagation(); onOpenGroup(group.id); } }}
+      >
+        {group.emoji ? `${group.emoji} ` : ''}{group.name}
+      </Badge>
+    );
+  }
+
   // ── Pieces ───────────────────────────────────────────────────────────────
 
   function Tombstone({ post }: { post: ForumPost }) {
@@ -296,14 +326,14 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
       <div className="flex flex-col items-center shrink-0 pt-1">
         <button
           className={`p-1 rounded hover:bg-muted disabled:opacity-40 ${post.yourVote === 'up' ? 'text-primary' : 'text-muted-foreground'}`}
-          disabled={!isMember} onClick={() => vote(post, 'up')} aria-label={t('forum.useful')}
+          disabled={!canWrite} onClick={() => vote(post, 'up')} aria-label={t('forum.useful')}
         >
           <ChevronUp className="w-5 h-5" />
         </button>
         <span className="text-sm font-medium tabular-nums">{post.score}</span>
         <button
           className={`p-1 rounded hover:bg-muted disabled:opacity-40 ${post.yourVote === 'down' ? 'text-destructive' : 'text-muted-foreground'}`}
-          disabled={!isMember} onClick={() => vote(post, 'down')} aria-label={t('forum.not_useful')}
+          disabled={!canWrite} onClick={() => vote(post, 'down')} aria-label={t('forum.not_useful')}
         >
           <ChevronDown className="w-5 h-5" />
         </button>
@@ -403,6 +433,7 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {topic.pinned && <Badge variant="secondary"><Pin className="w-3 h-3 mr-1" />{t('forum.pinned')}</Badge>}
+                  <GroupBadge group={topic.group} />
                   <CardTitle className="text-xl">
                     {topic.removed ? t('forum.removed_topic') : topic.title}
                   </CardTitle>
@@ -423,12 +454,19 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
                   {t('forum.open_proposal')}
                 </Button>
               </div>
+            ) : topic.groupId && !topic.removed ? (
+              <EndorsementPanel communityId={communityId} postId={topic.id} onPromote={() => promote(topic)} />
             ) : isMember && !topic.removed && (
               <div className="rounded border border-primary/20 bg-primary/5 p-3 flex flex-wrap items-center gap-3">
                 <Lightbulb className="w-4 h-4 text-primary shrink-0" />
                 <span className="text-sm flex-1 min-w-[12rem]">{t('forum.promote_hint')}</span>
                 <Button size="sm" onClick={() => promote(topic)}>{t('forum.promote')}</Button>
               </div>
+            )}
+
+            {!topic.removed && (
+              <StanceBar communityId={communityId} postId={topic.id} stances={topic.stances}
+                yourStance={topic.yourStance} canTake={threadCanPost} />
             )}
 
             <PostActions post={topic} />
@@ -464,7 +502,10 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
           )}
         </div>
 
-        {isMember && !topic.removed && (
+        {!threadCanPost && isMember && topic.groupId && !topic.removed && (
+          <p className="text-sm text-muted-foreground">{t('groups.join_to_reply')}</p>
+        )}
+        {threadCanPost && !topic.removed && (
           <Card>
             <CardContent className="p-4 space-y-2">
               <Textarea
@@ -502,14 +543,14 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
         <p className="text-sm text-muted-foreground">
           {total === 0 ? t('forum.empty_hint') : t('forum.n_topics').replace('{n}', String(total))}
         </p>
-        {isMember && (
+        {listCanPost && (
           <Button size="sm" onClick={() => setComposerOpen(o => !o)}>
             <MessageSquare className="w-4 h-4 mr-1" />{t('forum.new_topic')}
           </Button>
         )}
       </div>
 
-      {composerOpen && isMember && (
+      {composerOpen && listCanPost && (
         <Card>
           <CardContent className="p-4 space-y-3">
             <Input
@@ -565,6 +606,7 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
                   <span className="font-medium truncate">
                     {topic.removed ? t('forum.removed_topic') : topic.title}
                   </span>
+                  <GroupBadge group={topic.group} />
                   {topic.promotedProposalId && (
                     <Badge variant="outline" className="shrink-0">
                       <Lightbulb className="w-3 h-3 mr-1" />{t('forum.badge_proposal')}
@@ -577,6 +619,11 @@ export function CommunityForum({ communityId, isMember, canManage }: Props) {
                     <MessageSquare className="w-3 h-3" />{topic.replyCount}
                   </span>
                   <span>{relativeDate(topic.lastActivityAt, locale)}</span>
+                  {topic.stances.agree + topic.stances.disagree + topic.stances.unsure > 0 && (
+                    <span title={t('groups.stance_title')}>
+                      ✓ {topic.stances.agree} · ✗ {topic.stances.disagree} · ? {topic.stances.unsure}
+                    </span>
+                  )}
                 </div>
               </div>
             </CardContent>

@@ -31,7 +31,7 @@ import { DiscordSettingsCard } from '@/components/community/DiscordSettingsCard'
 import { VoteRulesSection, type VoteRulesForm } from '@/components/community/VoteRulesSection';
 import { voteRulesFor } from '@shared/proposal-kinds';
 import { useAuth } from '@/hooks/use-auth';
-import { type CommunityProposalPolicy, effectiveProposalPolicy } from '@shared/community-settings';
+import { type CommunityProposalPolicy, type CommunityGroupCreationPolicy, effectiveProposalPolicy } from '@shared/community-settings';
 
 interface CommunitySettingsForm extends VoteRulesForm {
   name: string;
@@ -56,6 +56,8 @@ interface CommunitySettingsForm extends VoteRulesForm {
   finalReviewHours: number;
   deliberationMinHours: number;
   deliberationMaxHours: number;
+  groupsEnabled: boolean;
+  groupCreationPolicy: CommunityGroupCreationPolicy;
 }
 
 function toForm(community: Community): CommunitySettingsForm {
@@ -107,6 +109,8 @@ function toForm(community: Community): CommunitySettingsForm {
     pollMinHours: poll.minHours,
     pollMaxHours: poll.maxHours,
     pollSuggestionsEnabled: poll.codrafting,
+    groupsEnabled: (community as any).groupsEnabled === true,
+    groupCreationPolicy: ((community as any).groupCreationPolicy as CommunityGroupCreationPolicy) || 'all_members',
   };
 }
 
@@ -354,6 +358,38 @@ export default function CommunitySettingsPage() {
                   </div>
                 </section>
 
+                <section className="space-y-4" data-testid="settings-groups">
+                  <div>
+                    <h2 className="text-lg font-semibold">{t('groups.settings_title')}</h2>
+                    <p className="text-sm text-muted-foreground">{t('groups.settings_help')}</p>
+                  </div>
+                  <div className="flex items-start justify-between gap-4 rounded-sm border border-line p-4">
+                    <Label htmlFor="groupsEnabled" className="flex-1 cursor-pointer font-normal">
+                      <span className="block text-sm text-ink">{t('community.groups_enabled')}</span>
+                      <span className="mt-0.5 block text-xs text-ink-faint">{t('community.groups_enabled_help')}</span>
+                    </Label>
+                    <Switch id="groupsEnabled" checked={form.groupsEnabled} onCheckedChange={(on) => update('groupsEnabled', on)} />
+                  </div>
+                  {form.groupsEnabled && form.type === 'managed' && (
+                    <div className="space-y-2">
+                      <Label htmlFor="groupCreationPolicy">{t('groups.creation_policy')}</Label>
+                      <Select value={form.groupCreationPolicy} onValueChange={(value) => update('groupCreationPolicy', value as CommunityGroupCreationPolicy)}>
+                        <SelectTrigger id="groupCreationPolicy"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all_members">{t('groups.creation_policy_all_members')}</SelectItem>
+                          <SelectItem value="admins">{t('groups.creation_policy_admins')}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </section>
+
+                <details className="group rounded-xl border border-line p-4 open:space-y-8" data-testid="settings-advanced">
+                  <summary className="cursor-pointer list-none select-none">
+                    <span className="text-lg font-semibold">{t('settings.advanced_title')}</span>
+                    <span className="block text-sm text-muted-foreground">{t('settings.advanced_help')}</span>
+                  </summary>
+
                 <VoteRulesSection
                   form={form}
                   update={(key: keyof VoteRulesForm, value: unknown) => update(key, value as never)}
@@ -523,6 +559,7 @@ export default function CommunitySettingsPage() {
                     </div>
                   </div>
                 </section>
+                </details>
 
                 </fieldset>
 

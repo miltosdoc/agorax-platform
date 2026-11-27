@@ -37,6 +37,9 @@ import { canViewCommunityContentById } from '../utils/community-visibility';
 import { isFlagDirection } from '../../shared/forum-moderation';
 import { createNotification } from '../utils/notifications';
 import { logger } from '../utils/logger';
+import {
+  communityGroupSettings, currentEndorsement, getGroup, groupRole, linkProposalOrigin, touchGroup,
+} from '../utils/community-groups';
 
 /** Longest a topic title may be. Long enough for a sentence, short enough to scan. */
 const TITLE_MAX = 140;
@@ -83,6 +86,19 @@ export function registerCommunityForumRoutes(app: Express) {
     return true;
   }
 
+  /**
+   * Writing inside a group topic (reply, vote) takes membership of the group.
+   * Joining is one click, so this asks for commitment, not permission.
+   */
+  async function requireGroupMember(groupId: number | null | undefined, userId: number, res: Response) {
+    if (!groupId) return true;
+    if (!(await groupRole(groupId, userId))) {
+      res.status(403).json({ message: 'Join the group to take part' });
+      return false;
+    }
+    return true;
+  }
+
   async function isOfficer(communityId: number, userId: number) {
     const role = await communityRepo.getCommunityMemberRole(communityId, userId);
     return role === 'admin' || role === 'founder';
@@ -117,15 +133,21 @@ export function registerCommunityForumRoutes(app: Express) {
 
       const limit = Number.parseInt(String(req.query.limit ?? '20'), 10);
       const offset = Number.parseInt(String(req.query.offset ?? '0'), 10);
+      const groupParam = String(req.query.group ?? '');
+      const group = groupParam === 'general' ? 'general' as const
+        : /^\d+$/.test(groupParam) ? Number(groupParam) : undefined;
       const result = await communityForumRepo.listTopics(communityId, {
         userId: req.user?.id,
         limit: Number.isFinite(limit) ? limit : 20,
         offset: Number.isFinite(offset) ? offset : 0,
+        group,
       });
-      res.json({
-        ...result,
-        canPost: req.user ? await communityRepo.isCommunityMember(communityId, req.user.id) : false,
-      });
+      let canPost = req.user ? await communityRepo.isCommunityMember(communityId, req.user.id) : false;
+      if (typeof group === 'number' && canPost) {
+        const g = await getGroup(group);
+        canPost = !!g && g.communityId === communityId && !g.archivedAt && !!(await groupRole(group, req.user.id));
+      }
+      res.json({ ...result, canPost });
     } catch (error) {
       logger.error('[forum] list topics failed', { err: (error as any)?.message });
       res.status(500).json({ message: 'Failed to load the forum' });
@@ -148,7 +170,10 @@ export function registerCommunityForumRoutes(app: Express) {
         // The reader needs to know which regime they are under before they
         // report something, or the report is a shot in the dark.
         moderation: community?.type === 'managed' ? 'admins' : 'members',
-        canPost: req.user ? await communityRepo.isCommunityMember(communityId, req.user.id) : false,
+        canPost: req.user
+          ? (await communityRepo.isCommunityMember(communityId, req.user.id))
+            && (!thread.topic.groupId || !!(await groupRole(thread.topic.groupId, req.user.id)))
+          : false,
         canModerate: req.user ? await isOfficer(communityId, req.user.id) : false,
       });
     } catch (error) {
@@ -195,7 +220,9 @@ export function registerCommunityForumRoutes(app: Express) {
         if (topic?.deletedAt || topic?.hiddenAt) {
           return res.status(409).json({ message: 'This topic is closed' });
         }
+        if (!(await requireGroupMember(topic?.groupId, req.user.id, res))) return;
         const reply = await communityForumRepo.createReply(parentId, communityId, req.user.id, content);
+        void touchGroup(topic?.groupId).catch(() => {});
 
         // Only the topic's author is told, and only about their own topic.
         // Notifying every participant on every message is how a platform
@@ -219,7 +246,18 @@ export function registerCommunityForumRoutes(app: Express) {
       if (title.length > TITLE_MAX) {
         return res.status(400).json({ message: `Title must be at most ${TITLE_MAX} characters` });
       }
-      const topic = await communityForumRepo.createTopic(communityId, req.user.id, title, content);
+      let groupId: number | null = null;
+      if (req.body?.groupId != null) {
+        groupId = Number(req.body.groupId);
+        const group = Number.isInteger(groupId) ? await getGroup(groupId) : undefined;
+        if (!group || group.communityId !== communityId) return res.status(404).json({ message: 'Group not found' });
+        if (group.archivedAt) return res.status(409).json({ message: 'This group is archived' });
+        const settings = await communityGroupSettings(communityId);
+        if (!settings?.groupsEnabled) return res.status(409).json({ message: 'This community has not turned groups on' });
+        if (!(await requireGroupMember(groupId, req.user.id, res))) return;
+      }
+      const topic = await communityForumRepo.createTopic(communityId, req.user.id, title, content, groupId);
+      void touchGroup(groupId).catch(() => {});
       res.status(201).json(topic);
     } catch (error) {
       logger.error('[forum] create post failed', { err: (error as any)?.message });
@@ -238,6 +276,14 @@ export function registerCommunityForumRoutes(app: Express) {
       }
       if (post.deletedAt || post.hiddenAt) {
         return res.status(409).json({ message: 'This post can no longer be edited' });
+      }
+      // The group votes on a text; the text holds still while it does, and
+      // after it passed the endorsement belongs to what was endorsed.
+      if (post.parentId == null && post.groupId) {
+        const endorsement = await currentEndorsement(postId);
+        if (endorsement && (endorsement.status === 'open' || endorsement.status === 'passed')) {
+          return res.status(409).json({ message: 'The group is voting on (or has endorsed) this text; it can no longer be edited' });
+        }
       }
       const content = trimmed(req.body?.content);
       if (!content) return res.status(400).json({ message: 'Content is required' });
@@ -287,6 +333,10 @@ export function registerCommunityForumRoutes(app: Express) {
       if (!(await requireMember(communityId, req.user.id, res))) return;
       if (post.deletedAt || post.hiddenAt) {
         return res.status(409).json({ message: 'This post is no longer open to votes' });
+      }
+      if (post.groupId || post.parentId) {
+        const topic = post.parentId ? await communityForumRepo.getPost(post.parentId) : post;
+        if (!(await requireGroupMember(topic?.groupId, req.user.id, res))) return;
       }
       const direction = req.body?.direction;
       if (direction !== 'up' && direction !== 'down') {
@@ -432,6 +482,12 @@ export function registerCommunityForumRoutes(app: Express) {
       if (post.parentId != null) {
         return res.status(400).json({ message: 'Only a topic can become a proposal' });
       }
+      if (post.groupId) {
+        const endorsement = await currentEndorsement(postId);
+        if (endorsement?.status !== 'passed') {
+          return res.status(409).json({ message: 'A group topic becomes a proposal once 50%+1 of the group endorse it' });
+        }
+      }
       const draft = await communityForumRepo.composeProposalDraft(postId);
       if (!draft) return res.status(409).json({ message: 'This topic is no longer available' });
       res.json(draft);
@@ -476,6 +532,21 @@ export function registerCommunityForumRoutes(app: Express) {
       }
       if (post.promotedProposalId) {
         return res.status(409).json({ message: 'This topic already became a proposal' });
+      }
+      if (post.groupId) {
+        // Carried by the group: only its endorsement makes the link, and only
+        // the topic's author or a coordinator carries it to the community.
+        const endorsement = await currentEndorsement(postId);
+        if (endorsement?.status !== 'passed') {
+          return res.status(409).json({ message: 'The group has not endorsed this topic' });
+        }
+        const role = await groupRole(post.groupId, req.user.id);
+        if (post.authorId !== req.user.id && role !== 'coordinator') {
+          return res.status(403).json({ message: 'The topic author or a group coordinator brings it to the community' });
+        }
+        const linked = await communityForumRepo.linkProposal(postId, proposalId);
+        await linkProposalOrigin(proposalId, post.groupId, endorsement.id);
+        return res.json(linked);
       }
       res.json(await communityForumRepo.linkProposal(postId, proposalId));
     } catch (error) {
