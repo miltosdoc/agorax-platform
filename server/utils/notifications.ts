@@ -680,19 +680,23 @@ export async function updatePreferences(
   userId: number,
   updates: Partial<NotificationPreferences>
 ): Promise<void> {
-  const setClauses: string[] = [];
-  if (updates.sortition_assigned !== undefined) setClauses.push(`sortition_assigned = ${updates.sortition_assigned}`);
-  if (updates.sortition_deadline !== undefined) setClauses.push(`sortition_deadline = ${updates.sortition_deadline}`);
-  if (updates.sortition_reminder !== undefined) setClauses.push(`sortition_reminder = ${updates.sortition_reminder}`);
-  if (updates.proposal_advanced !== undefined) setClauses.push(`proposal_advanced = ${updates.proposal_advanced}`);
-  if (updates.amendment_ready !== undefined) setClauses.push(`amendment_ready = ${updates.amendment_ready}`);
-  if (updates.vote_started !== undefined) setClauses.push(`vote_started = ${updates.vote_started}`);
-  if (updates.reminder_hours_before !== undefined) setClauses.push(`reminder_hours_before = ${updates.reminder_hours_before}`);
-
-  if (setClauses.length > 0) {
-    setClauses.push(`updated_at = NOW()`);
-    await db.execute(sql.raw(`
-      UPDATE notification_preferences SET ${setClauses.join(', ')} WHERE user_id = ${userId}
-    `));
-  }
+  // Only real booleans and a whole number of hours are used; every value is
+  // a bound parameter, never part of the statement's text. (This used to
+  // splice req.body into sql.raw — any signed-in member could run SQL.)
+  const u: Record<string, unknown> = updates && typeof updates === 'object' ? updates : {};
+  const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+  const h = u.reminder_hours_before;
+  const hours = typeof h === 'number' && Number.isInteger(h) && h >= 1 && h <= 168 ? h : null;
+  await db.execute(sql`
+    UPDATE notification_preferences SET
+      sortition_assigned    = COALESCE(${bool(u.sortition_assigned)}::boolean, sortition_assigned),
+      sortition_deadline    = COALESCE(${bool(u.sortition_deadline)}::boolean, sortition_deadline),
+      sortition_reminder    = COALESCE(${bool(u.sortition_reminder)}::boolean, sortition_reminder),
+      proposal_advanced     = COALESCE(${bool(u.proposal_advanced)}::boolean, proposal_advanced),
+      amendment_ready       = COALESCE(${bool(u.amendment_ready)}::boolean, amendment_ready),
+      vote_started          = COALESCE(${bool(u.vote_started)}::boolean, vote_started),
+      reminder_hours_before = COALESCE(${hours}::int, reminder_hours_before),
+      updated_at = NOW()
+    WHERE user_id = ${userId}
+  `);
 }
