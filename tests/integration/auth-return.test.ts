@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { safeAuthReturnTo } from '../../client/src/lib/auth-return';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authHrefFromHere, safeAuthReturnTo } from '../../client/src/lib/auth-return';
 
 describe('authentication return destination', () => {
   it('preserves the local destination with its query and fragment', () => {
@@ -15,5 +15,26 @@ describe('authentication return destination', () => {
 
   it('resolves local dot segments without losing the requested workflow', () => {
     expect(safeAuthReturnTo('/communities/../proposals/new?kind=poll')).toBe('/proposals/new?kind=poll');
+  });
+});
+
+describe('sign-in link from the current page', () => {
+  const at = (pathname: string, search = '', hash = '') =>
+    vi.stubGlobal('window', { location: { pathname, search, hash } });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('brings a person back to the shared page they opened', () => {
+    at('/proposals/42', '?tab=vote', '#ballot');
+    expect(authHrefFromHere()).toBe('/auth?returnTo=%2Fproposals%2F42%3Ftab%3Dvote%23ballot');
+    at('/invite/abc123');
+    expect(authHrefFromHere('register')).toBe('/auth?tab=register&returnTo=%2Finvite%2Fabc123');
+  });
+
+  it('adds no destination from the front page or the sign-in page itself', () => {
+    at('/');
+    expect(authHrefFromHere()).toBe('/auth');
+    expect(authHrefFromHere('register')).toBe('/auth?tab=register');
+    at('/auth', '?returnTo=/x');
+    expect(authHrefFromHere()).toBe('/auth');
   });
 });

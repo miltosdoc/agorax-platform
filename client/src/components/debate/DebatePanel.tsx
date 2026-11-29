@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/hooks/use-auth';
+import { authHrefFromHere } from '@/lib/auth-return';
 import { useTranslation } from '@/hooks/use-translation';
 import { isDebateOpen } from '@shared/proposal-lifecycle';
 
@@ -177,7 +178,7 @@ export function DebatePanel({ proposalId, proposalStatus, allowParticipation = t
             </Button>
           </div>
         ) : (
-          <Button variant="outline" size="sm" onClick={() => navigate('/auth')}>
+          <Button variant="outline" size="sm" onClick={() => navigate(authHrefFromHere())}>
             {t('debate.loginToParticipate')}
           </Button>
         )}

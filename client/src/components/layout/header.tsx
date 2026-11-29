@@ -32,6 +32,7 @@ import SearchBar from "@/components/SearchBar";
 import { downloadApk } from "@/lib/download-apk";
 import { isFeedbackWidgetEnabled, setFeedbackWidgetEnabled } from "@/components/FeedbackWidget";
 import { initials } from "@/lib/initials";
+import { authHrefFromHere } from "@/lib/auth-return";
 
 /** Compact masthead for the personal shell; standalone pages retain direct links. */
 export default function Header({ compact = false }: { compact?: boolean } = {}) {
@@ -330,7 +331,7 @@ export default function Header({ compact = false }: { compact?: boolean } = {}) 
           ) : (
             <button
               type="button"
-              onClick={() => navigate("/auth")}
+              onClick={() => navigate(authHrefFromHere())}
               className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-full bg-ink px-4 text-sm font-medium text-paper transition-colors duration-[120ms] hover:bg-kyanos-deep"
               data-testid="button-login"
             >
@@ -360,10 +361,10 @@ export default function Header({ compact = false }: { compact?: boolean } = {}) 
               {!user && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate("/auth")} className="cursor-pointer">
+                  <DropdownMenuItem onClick={() => navigate(authHrefFromHere())} className="cursor-pointer">
                     {t('auth.login')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate("/auth?tab=register")} className="cursor-pointer">
+                  <DropdownMenuItem onClick={() => navigate(authHrefFromHere("register"))} className="cursor-pointer">
                     {t('auth.register')}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
