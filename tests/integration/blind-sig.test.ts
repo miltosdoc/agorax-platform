@@ -133,12 +133,9 @@ describe('T3: Forgery rejection', () => {
 
     const tampered = new Uint8Array(req.token);
     tampered[0] ^= 0x01;
-    // Note: verify uses preparedMsg, not the token directly.
-    // Tampering the token doesn't affect the prepared message,
-    // so the signature still verifies. This is correct — the
-    // signature is on the prepared message, not the raw token.
-    // The token is extracted from the prepared message by the client.
-    expect(await verify(tampered, req.preparedMsg, sig, pub)).toBe(true);
+    // The prepared message must end with exactly this token; a different
+    // token with someone else's valid signature is a forged ballot.
+    expect(await verify(tampered, req.preparedMsg, sig, pub)).toBe(false);
 
     // But tampering the prepared message breaks verification
     const tamperedPrepared = new Uint8Array(req.preparedMsg);

@@ -209,6 +209,16 @@ export async function castAnonymousVoteWithChain(args: {
   return await targetDb.transaction(async (tx: Parameters<Parameters<DrizzleDb['transaction']>[0]>[0]) => {
     await tx.execute(sql`SELECT id FROM proposals WHERE id = ${proposalId} FOR UPDATE`);
 
+    // Belt-and-braces double-spend check under the proposal row lock, so the
+    // guard doesn't rest only on the unique index (which once went missing
+    // in prod). The message matches the caller's unique-violation handling.
+    const [spent] = await tx
+      .select({ id: proposalVotes.id })
+      .from(proposalVotes)
+      .where(and(eq(proposalVotes.proposalId, proposalId), eq(proposalVotes.voteToken, voteToken)))
+      .limit(1);
+    if (spent) throw new Error('duplicate key: vote token already used');
+
     const [prev] = await tx
       .select({ rowHash: proposalVotes.rowHash })
       .from(proposalVotes)

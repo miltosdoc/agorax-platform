@@ -229,12 +229,23 @@ export async function signBlinded(
  * NOTE: The caller must pass the prepared message that was used during
  * the blind() call, because the Randomized variant injects entropy.
  */
+/** Length of the random prefix the Randomized variant puts in front of the message (RFC 9474 §4.1). */
+const PREPARE_PREFIX_BYTES = 32;
+
 export async function verify(
-  _token: Uint8Array,
+  token: Uint8Array,
   preparedMsg: Uint8Array,
   signatureB64: string,
   publicKey: PublicKey,
 ): Promise<boolean> {
+  // The signature covers 32 random bytes + the token. Refuse any prepared
+  // message that does not end with exactly this token — otherwise one valid
+  // signature would accept any number of made-up tokens.
+  if (token.length === 0 || preparedMsg.length !== PREPARE_PREFIX_BYTES + token.length) return false;
+  let difference = 0;
+  for (let i = 0; i < token.length; i++) difference |= token[i] ^ preparedMsg[PREPARE_PREFIX_BYTES + i];
+  if (difference !== 0) return false;
+
   const pubKey = await pubKeyFromBase64(publicKey.n, publicKey.e);
   const sig = base64ToBytes(signatureB64);
   return await suite.verify(pubKey, sig, preparedMsg);

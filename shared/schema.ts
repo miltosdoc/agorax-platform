@@ -2,7 +2,7 @@ import { pgTable, text, serial, integer, boolean, timestamp, jsonb, uniqueIndex,
 import { InferSelectModel, InferInsertModel } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -821,6 +821,13 @@ export const proposalVotes = pgTable("proposal_votes", {
   erasedAt: timestamp("erased_at"),
 }, (table) => ({
   proposalChainIdx: uniqueIndex('proposal_votes_proposal_id_idx').on(table.proposalId, table.id),
+  // Double-spend guard for anonymous ballots. Declared here so drizzle-kit
+  // push can't drop it again (it vanished from prod once). The 8 excluded ids
+  // are pre-existing duplicates kept for hash-chain integrity — see
+  // migrations/0071_restore_vote_token_unique.sql.
+  voteTokenUnique: uniqueIndex('proposal_votes_token_unique')
+    .on(table.proposalId, table.voteToken)
+    .where(sql`vote_token IS NOT NULL AND id NOT IN (125,132,134,137,139,141,142,154)`),
 }));
 
 // Anonymous-voting key store. One RSA keypair per proposal that runs in
