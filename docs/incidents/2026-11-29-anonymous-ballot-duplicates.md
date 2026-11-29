@@ -82,3 +82,27 @@ SELECT p.id,
   (SELECT count(*) FROM blind_sig_issuance i WHERE i.proposal_id = p.id) signatures
 FROM proposals p WHERE p.voting_mode = 'anonymous' ORDER BY p.id;
 ```
+
+## Follow-up: all missing indexes (same day)
+
+A full comparison of every index the migrations create against prod found 28
+missing, not just those on `proposal_votes`. Cause confirmed: `drizzle-kit
+push` (documented in README/CONTRIBUTING as the setup step) drops every index
+not declared in `shared/schema.ts`.
+
+- `migrations/0072_restore_missing_indexes.sql` restored 26 with
+  `CREATE INDEX CONCURRENTLY` (no write lock; 2.5 s; all valid). Four are
+  unique guards: one General community, one pending join request per user
+  and community, one featured media item per proposal and kind, one
+  attendance row per sortition member. Prod data was checked first: no
+  duplicates. The two `jobs` indexes cover a 300k-row table the job worker
+  polls.
+- Skipped: `group_member_unique` (table no longer exists) and
+  `community_setting_votes_unique` (present under another name).
+- `drizzle.config.ts` + `scripts/db-push-guard.mjs` now refuse `push` when the
+  database has users (override `ALLOW_DB_PUSH=1`). A push against prod would
+  also have offered to drop 11 tables that are not in `shared/schema.ts`,
+  among them `user_sessions`, `user_events` and `notification_preferences`.
+
+Still open: `shared/schema.ts` does not declare those 11 tables or most of
+these indexes, so a fresh database built with `db:push` (dev, CI) lacks them.

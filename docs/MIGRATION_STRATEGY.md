@@ -2,29 +2,41 @@
 
 ## Overview
 
-AgoraX uses Drizzle ORM with PostgreSQL. Migrations are managed via `drizzle-kit` with the following workflow:
+AgoraX uses Drizzle ORM with PostgreSQL. **Existing databases (production)
+are changed only by hand-written SQL files in `migrations/`, applied with
+`psql`.** There is no drizzle migration journal past `0010`, so
+`drizzle-kit migrate` does not track the later files.
+
+> **Never run `drizzle-kit push` against a database that has data.** push
+> makes the database match `shared/schema.ts`: it silently drops every index
+> not declared there and offers to drop tables that exist only through
+> `migrations/`. That is how prod lost the anonymous-ballot double-spend index
+> and 25 others (docs/incidents/2026-11-29-anonymous-ballot-duplicates.md,
+> `migrations/0071`, `0072`). `drizzle.config.ts` now refuses push when the
+> database already has users (override: `ALLOW_DB_PUSH=1`).
 
 ## Migration Workflow
 
-### Development
+### Fresh database (dev, CI)
 
-1. **Modify schema** in `shared/schema.ts`
-2. **Generate migration**:
+```bash
+createdb agorax
+npm run db:push        # creates the tables declared in shared/schema.ts
+```
+
+### Existing database (production)
+
+1. **Write** `migrations/NNNN_short_name.sql` (next free number), idempotent
+   where possible (`IF NOT EXISTS`). Wrap it in `BEGIN; … COMMIT;` unless it
+   uses `CREATE INDEX CONCURRENTLY`, which cannot run in a transaction.
+2. **Mirror the change in `shared/schema.ts`** — tables, columns *and*
+   indexes — so the schema file stays a true description of the database.
+3. **Apply**:
    ```bash
-   DATABASE_URL=postgresql://... npx drizzle-kit generate
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f migrations/NNNN_short_name.sql
+   # CONCURRENTLY migrations: drop -1, then check no index is INVALID
    ```
-3. **Review migration** in `migrations/` directory
-4. **Apply migration**:
-   ```bash
-   DATABASE_URL=postgresql://... npx drizzle-kit push
-   ```
-
-### Production
-
-1. **Generate migration** locally
-2. **Review migration** SQL in PR
-3. **Merge PR** with migration file
-4. **Deploy** with migration auto-applied via Docker entrypoint
+4. **Deploy** the code (`npm run build`, restart the service).
 
 ## Migration Safety
 
@@ -46,27 +58,21 @@ AgoraX uses Drizzle ORM with PostgreSQL. Migrations are managed via `drizzle-kit
 ## Migration Commands
 
 ```bash
-# Generate new migration
-DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npx drizzle-kit generate
+# Apply one migration to an existing database
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f migrations/NNNN_short_name.sql
 
-# Apply migrations
-DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npx drizzle-kit push
+# Create the schema on an EMPTY database (refused if the DB has users)
+npm run db:push
 
-# Create migration SQL file
-DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npx drizzle-kit up
-
-# Drop all tables (development only!)
-DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npx drizzle-kit drop
+# Compare shared/schema.ts with a database without changing it
+npx drizzle-kit check
 ```
 
 ## CI/CD Integration
 
-Migrations are automatically applied during deployment via Docker entrypoint:
-
-```dockerfile
-# Dockerfile
-RUN npx drizzle-kit push
-```
+CI (`.github/workflows/ci.yml`) runs `npx drizzle-kit push` against its own
+empty service database; the guard allows that. Production deploys do not
+apply migrations automatically.
 
 ## Monitoring
 

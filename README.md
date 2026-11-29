@@ -260,7 +260,7 @@ git clone https://github.com/miltosdoc/agorax-platform.git
 cd agoraxdemocracy
 npm install                       # Node app + the @agorax/voting workspace
 createdb agorax
-npm run db:push                   # create the schema
+npm run db:push                   # create the schema (fresh DB only)
 cp .env.example .env              # then set DATABASE_URL and SESSION_SECRET
 ```
 

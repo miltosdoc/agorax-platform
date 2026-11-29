@@ -38,10 +38,12 @@ createdb agorax
 npm run db:push      # creates every table from shared/schema.ts
 ```
 
-`db:push` is the reliable path for a fresh database — it diffs
-`shared/schema.ts` straight onto the DB. The `migrations/` folder
-(`0000` … `0013`) is the ordered history for production
-(`npm run db:migrate`); `db:push` is what dev and CI use.
+`db:push` is the path for a **fresh** database — it diffs
+`shared/schema.ts` straight onto the DB. It refuses to run once the
+database has users, because on an existing database it drops indexes and
+tables that exist only through `migrations/`. Existing databases get the
+hand-written `migrations/NNNN_*.sql` files applied with `psql`
+(docs/MIGRATION_STRATEGY.md).
 
 Optional demo content:
 

@@ -31,8 +31,9 @@ cp .env.example .env
 # Start the database
 docker-compose up -d postgres
 
-# Run database migrations
-DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npx drizzle-kit push
+# Create the schema on a fresh, empty database (refused once it has users;
+# existing databases get migrations/*.sql via psql — see docs/MIGRATION_STRATEGY.md)
+DATABASE_URL=postgresql://user:pass@localhost:5432/agorax npm run db:push
 
 # Start development servers
 npm run dev
