@@ -1,4 +1,4 @@
-import { pgTable, text, serial, integer, boolean, timestamp, jsonb, uniqueIndex, index, numeric, customType } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, boolean, timestamp, jsonb, uniqueIndex, index, numeric, customType, check, primaryKey, bigserial, bigint, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { InferSelectModel, InferInsertModel } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -60,7 +60,20 @@ export const users = pgTable("users", {
   // When the member last changed their public handle. NULL = never, which is
   // true of every account that predates the rename route (migration 0050).
   usernameChangedAt: timestamp("username_changed_at"),
-});
+
+  // Sign-up attribution and activity. Exist in prod but were never declared
+  // here, so a drizzle-kit push would have dropped them with their data.
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  signupSource: text("signup_source"),
+  signupReferrer: text("signup_referrer"),
+  signupCampaign: text("signup_campaign"),
+  lastSeenAt: timestamp("last_seen_at"),
+}, (table) => ({
+  usersCreatedAtIdx: index("users_created_at_idx").on(table.createdAt),
+  usersEmailVerifiedIdx: index("users_email_verified_idx").on(table.emailVerifiedAt),
+  usersLastSeenAtIdx: index("users_last_seen_at_idx").on(table.lastSeenAt),
+  usersSignupSourceIdx: index("users_signup_source_idx").on(table.signupSource),
+}));
 
 // Append-only consent audit log (GDPR Art. 7 + Art. 9(2)(a)).
 // One row per acceptance; withdrawal sets `withdrawnAt` in place — the
@@ -74,7 +87,10 @@ export const userConsents = pgTable("user_consents", {
   locale: text("locale").notNull(),
   acceptedAt: timestamp("accepted_at").notNull().defaultNow(),
   withdrawnAt: timestamp("withdrawn_at"),
-});
+}, (table) => ({
+  userConsentsActiveIdx: index("user_consents_active_idx").on(table.userId, table.consentVersion).where(sql`withdrawn_at IS NULL`),
+  userConsentsUserIdx: index("user_consents_user_idx").on(table.userId),
+}));
 
 // Admin action audit log (INTERNAL_POLICIES §1.2). The control that lets
 // us answer "who touched what, when, why" for every admin-initiated
@@ -89,7 +105,11 @@ export const adminAuditLog = pgTable("admin_audit_log", {
   details: jsonb("details"),
   requestId: text("request_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  adminAuditLogActionIdx: index("admin_audit_log_action_idx").on(table.action, table.createdAt.desc().nullsFirst()),
+  adminAuditLogAdminIdx: index("admin_audit_log_admin_idx").on(table.adminId, table.createdAt.desc().nullsFirst()),
+  adminAuditLogTargetIdx: index("admin_audit_log_target_idx").on(table.targetUserId, table.createdAt.desc().nullsFirst()),
+}));
 
 // GDPR Art. 17 — pending right-to-be-forgotten requests. Manual admin
 // processing per the brief (≤1000-member scale). Resolving the
@@ -102,7 +122,9 @@ export const erasureRequests = pgTable("erasure_requests", {
   processedAt: timestamp("processed_at"),
   processedBy: integer("processed_by").references(() => users.id, { onDelete: "set null" }),
   notes: text("notes"),
-});
+}, (table) => ({
+  erasureRequestsPendingIdx: index("erasure_requests_pending_idx").on(table.requestedAt).where(sql`processed_at IS NULL`),
+}));
 
 export const polls = pgTable("polls", {
   id: serial("id").primaryKey(),
@@ -241,7 +263,7 @@ export const communities = pgTable("communities", {
   // Who synthesizes the final text after deliberation: 'ai' (default) or
   // 'sortition' (a drawn jury, with AI as automatic fallback when the jury
   // cannot form or does not respond).
-  synthesisMode: text("synthesis_mode").default("ai"), // 'ai' | 'sortition'
+  synthesisMode: text("synthesis_mode").notNull().default("ai"), // 'ai' | 'sortition'
 
   // Amendment parameters (per-community config)
   amendmentThreshold: numeric("amendment_threshold").default("0.5"), // upvote ratio to flag rejected amendments
@@ -344,7 +366,14 @@ export const communities = pgTable("communities", {
   // file path. Null means nobody chose: the card derives one from the id, so
   // the slot is never blank and never reshuffles.
   thumbnailKey: text("thumbnail_key"),
-});
+}, (table) => ({
+  communitiesCategoryIdx: index("communities_category_idx").on(table.category, table.createdAt.desc().nullsFirst()),
+  communitiesIsGeneralUnique: uniqueIndex("communities_is_general_unique").on(table.isGeneral).where(sql`is_general = true`),
+  communitiesUsernameUnique: uniqueIndex("communities_username_unique").on(sql`lower(${table.username})`).where(sql`username IS NOT NULL`),
+  idxCommunitiesMergedInto: index("idx_communities_merged_into").on(table.mergedInto),
+  communitiesCategoryKnown: check("communities_category_known", sql`((category IS NULL) OR (category = ANY (ARRAY['koinonia'::text, 'perivallon'::text, 'politiki'::text, 'politismos'::text, 'oikonomia'::text, 'allilengyi'::text, 'ygeia'::text])))`),
+  communitiesGroupCreationPolicyCheck: check("communities_group_creation_policy_check", sql`(group_creation_policy = ANY (ARRAY['all_members'::text, 'admins'::text]))`),
+}));
 
 export const communityMembers = pgTable("community_members", {
   id: serial("id").primaryKey(),
@@ -367,7 +396,10 @@ export const communityJoinRequests = pgTable("community_join_requests", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   decidedAt: timestamp("decided_at"),
   decidedByUserId: integer("decided_by_user_id").references(() => users.id, { onDelete: "set null" }),
-});
+}, (table) => ({
+  communityJoinRequestsByCommunity: index("community_join_requests_by_community").on(table.communityId, table.status),
+  communityJoinRequestsOnePending: uniqueIndex("community_join_requests_one_pending").on(table.communityId, table.userId).where(sql`status = 'pending'::text`),
+}));
 
 // Invitations into a community. Two shapes share one table:
 //   • targeted — invitedUserId set, maxUses 1. Only that user can redeem it,
@@ -380,7 +412,7 @@ export const communityJoinRequests = pgTable("community_join_requests", {
 export const communityInvites = pgTable("community_invites", {
   id: serial("id").primaryKey(),
   communityId: integer("community_id").notNull().references(() => communities.id, { onDelete: "cascade" }),
-  token: text("token").notNull().unique(),
+  token: text("token").notNull().unique("community_invites_token_key"),
   invitedUserId: integer("invited_user_id").references(() => users.id, { onDelete: "cascade" }),
   createdByUserId: integer("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   role: text("role").notNull().default("member"), // role granted on redemption: 'member' | 'admin'
@@ -391,7 +423,9 @@ export const communityInvites = pgTable("community_invites", {
   expiresAt: timestamp("expires_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   acceptedAt: timestamp("accepted_at"), // most recent redemption
-});
+}, (table) => ({
+  communityInvitesPendingIdx: index("community_invites_pending_idx").on(table.communityId, table.status).where(sql`status = 'pending'::text`),
+}));
 
 // Liquid settings votes for autonomous communities. Each member can cast one
 // vote per (community, settingKey); the community setting tracks the
@@ -407,6 +441,7 @@ export const communitySettingVotes = pgTable("community_setting_votes", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => ({
   communitySettingVoteUnique: uniqueIndex('community_setting_votes_unique_idx').on(table.communityId, table.settingKey, table.userId),
+  communitySettingVotesLookup: index("community_setting_votes_lookup").on(table.communityId, table.settingKey),
 }));
 
 // ─── Member removal (migration 0064) ──────────────────────────────
@@ -429,7 +464,10 @@ export const communityRemovalVotes = pgTable("community_removal_votes", {
   closesAt: timestamp("closes_at").notNull(),
   decidedAt: timestamp("decided_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  removalVoteOneOpen: uniqueIndex("removal_vote_one_open").on(table.communityId, table.targetUserId).where(sql`status = 'open'::text`),
+  removalVoteOpenCloses: index("removal_vote_open_closes").on(table.closesAt).where(sql`status = 'open'::text`),
+}));
 
 export const communityRemovalBallots = pgTable("community_removal_ballots", {
   id: serial("id").primaryKey(),
@@ -453,7 +491,9 @@ export const communityRemovals = pgTable("community_removals", {
   liftedAt: timestamp("lifted_at"),
   liftedByUserId: integer("lifted_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  communityRemovalsLookup: index("community_removals_lookup").on(table.communityId, table.userId),
+}));
 
 export type CommunityRemovalVote = typeof communityRemovalVotes.$inferSelect;
 export type CommunityRemoval = typeof communityRemovals.$inferSelect;
@@ -498,8 +538,8 @@ export const proposals = pgTable("proposals", {
   // Set when the proposal came from a thematic group's endorsed topic
   // (migration 0070). No FK in drizzle to keep table init order simple; the
   // database has ON DELETE SET NULL on both.
-  originGroupId: integer("origin_group_id"),
-  originEndorsementId: integer("origin_endorsement_id"),
+  originGroupId: integer("origin_group_id").references((): AnyPgColumn => communityGroups.id, { onDelete: "set null" }),
+  originEndorsementId: integer("origin_endorsement_id").references((): AnyPgColumn => groupEndorsements.id, { onDelete: "set null" }),
 
   // Core content (Προβούλευμα = question + solution)
   question: text("question").notNull(),       // Το Ερώτημα
@@ -591,7 +631,11 @@ export const proposalOptionSuggestions = pgTable("proposal_option_suggestions", 
   createdAt: timestamp("created_at").notNull().defaultNow(),
   removedAt: timestamp("removed_at"),
   removedBy: integer("removed_by").references(() => users.id, { onDelete: "set null" }),
-});
+}, (table) => ({
+  proposalOptionSuggestionsLabelUniq: uniqueIndex("proposal_option_suggestions_label_uniq").on(table.proposalId, sql`lower(${table.label})`).where(sql`removed_at IS NULL`),
+  proposalOptionSuggestionsNomineeUniq: uniqueIndex("proposal_option_suggestions_nominee_uniq").on(table.proposalId, table.nomineeUserId).where(sql`(removed_at IS NULL) AND (nominee_user_id IS NOT NULL)`),
+  proposalOptionSuggestionsProposalIdx: index("proposal_option_suggestions_proposal_idx").on(table.proposalId, table.createdAt),
+}));
 
 // ─── Amendments (Αντιπροτάσεις & Βελτιώσεις) ──────────────────────
 
@@ -686,7 +730,9 @@ export const validationResults = pgTable("validation_results", {
   details: jsonb("details"),                             // { clarity, structure, civic } — older rows: { structure, specificity, feasibility, completeness, clarity }
   category: text("category").notNull(),                  // 'return' | 'sortition' | 'auto_approve'
   validatedAt: timestamp("validated_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  validationResultsProposalIdIdx: index("validation_results_proposal_id_idx").on(table.proposalId),
+}));
 
 // ─── Sortition Notifications ──────────────────────────────────────
 
@@ -703,7 +749,10 @@ export const sortitionNotifications = pgTable("sortition_notifications", {
   actionUrl: text("action_url"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   readAt: timestamp("read_at"),
-});
+}, (table) => ({
+  sortitionNotifType: index("sortition_notif_type").on(table.userId, table.type),
+  sortitionNotifUser: index("sortition_notif_user").on(table.userId, table.read, table.createdAt.desc().nullsFirst()),
+}));
 
 // ─── Sortition Bodies (Κληρωτά Σώματα) ────────────────────────────
 
@@ -752,7 +801,10 @@ export const debateThreads = pgTable("debate_threads", {
   downvotes: integer("downvotes").default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, (table) => ({
+  debateThreadsParentIdIdx: index("debate_threads_parent_id_idx").on(table.parentId),
+  debateThreadsProposalIdIdx: index("debate_threads_proposal_id_idx").on(table.proposalId),
+}));
 
 export const debateVotes = pgTable("debate_votes", {
   id: serial("id").primaryKey(),
@@ -827,7 +879,10 @@ export const proposalVotes = pgTable("proposal_votes", {
   // migrations/0071_restore_vote_token_unique.sql.
   voteTokenUnique: uniqueIndex('proposal_votes_token_unique')
     .on(table.proposalId, table.voteToken)
-    .where(sql`vote_token IS NOT NULL AND id NOT IN (125,132,134,137,139,141,142,154)`),
+    .where(sql`(vote_token IS NOT NULL) AND (id <> ALL (ARRAY[125, 132, 134, 137, 139, 141, 142, 154]))`),
+  proposalVotesCurrentIdx: index("proposal_votes_current_idx").on(table.proposalId, table.userId).where(sql`superseded_by_id IS NULL`),
+  proposalVotesErasedIdx: index("proposal_votes_erased_idx").on(table.userId).where(sql`erased_at IS NOT NULL`),
+  proposalVotesProposalIdx: index("proposal_votes_proposal_idx").on(table.proposalId),
 }));
 
 // Anonymous-voting key store. One RSA keypair per proposal that runs in
@@ -877,7 +932,7 @@ export const constitutionArticles = pgTable("constitution_articles", {
   model: text("model"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
-  pk: uniqueIndex("constitution_articles_pkey").on(table.proposalId, table.lang),
+  pk: primaryKey({ name: "constitution_articles_pkey", columns: [table.proposalId, table.lang] }),
 }));
 
 export const voteChainAnchors = pgTable("vote_chain_anchors", {
@@ -908,6 +963,7 @@ export const voteChainAnchors = pgTable("vote_chain_anchors", {
 }, (table) => ({
   headUnique: uniqueIndex('vote_chain_anchors_head_unique').on(table.proposalId, table.phase, table.headHash),
   proposalIdx: index('vote_chain_anchors_proposal_idx').on(table.proposalId, table.id),
+  voteChainAnchorsOtsStatusIdx: index("vote_chain_anchors_ots_status_idx").on(table.otsStatus, table.otsStampedAt),
 }));
 
 // ─── ElectionGuard verifiable voting (@agorax/voting backend) ───────────────
@@ -945,7 +1001,10 @@ export const egBallots = pgTable("eg_ballots", {
   ciphertextBallot: jsonb("ciphertext_ballot").notNull(),
   castAt: timestamp("cast_at").notNull().defaultNow(),
   supersededById: integer("superseded_by_id"),
-});
+}, (table) => ({
+  egBallotsCurrentIdx: index("eg_ballots_current_idx").on(table.electionId, table.userId).where(sql`superseded_by_id IS NULL`),
+  egBallotsErasedIdx: index("eg_ballots_erased_idx").on(table.userId).where(sql`erased_at IS NOT NULL`),
+}));
 
 // The published election record + decrypted tally, written once at close.
 export const egElectionRecords = pgTable("eg_election_records", {
@@ -982,6 +1041,7 @@ export const pointTransactions = pgTable("point_transactions", {
   pointTxnIdempotency: uniqueIndex('point_transactions_idempotency')
     .on(table.userId, table.actionKey, table.refType, table.refId),
   pointTxnUserIdx: index('point_transactions_user_idx').on(table.userId),
+  pointTransactionsErasedIdx: index("point_transactions_erased_idx").on(table.userId).where(sql`user_id IS NULL`),
 }));
 
 // Cached per-user balance — a projection of the ledger for fast reads.
@@ -1005,7 +1065,9 @@ export const pointRedemptions = pgTable("point_redemptions", {
   note: text("note"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   decidedAt: timestamp("decided_at"),
-});
+}, (table) => ({
+  pointRedemptionsErasedIdx: index("point_redemptions_erased_idx").on(table.userId).where(sql`user_id IS NULL`),
+}));
 
 // Transparent treasury ledger — backs redemption honestly; public totals.
 export const treasuryLedger = pgTable("treasury_ledger", {
@@ -1071,6 +1133,7 @@ export const proposalMedia = pgTable("proposal_media", {
 }, (table) => ({
   proposalMediaProposalIdx: index('proposal_media_proposal_idx').on(table.proposalId),
   proposalMediaFeedIdx: index('proposal_media_feed_idx').on(table.status, table.createdAt),
+  proposalMediaFeaturedUnique: uniqueIndex("proposal_media_featured_unique").on(table.proposalId, table.kind).where(sql`is_featured = true`),
 }));
 
 // ─── Community Media (Βιβλιοθήκη κοινότητας) ────────────────────────────────
@@ -1098,7 +1161,9 @@ export const communityMedia = pgTable("community_media", {
   pinnedBy: integer("pinned_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
-  communityMediaLibraryIdx: index('community_media_library_idx').on(table.communityId, table.pinned, table.createdAt),
+  communityMediaLibraryIdx: index('community_media_library_idx').on(table.communityId, table.pinned.desc().nullsFirst(), table.createdAt.desc().nullsFirst()),
+  communityMediaKindCheck: check("community_media_kind_check", sql`(kind = ANY (ARRAY['podcast'::text, 'video'::text, 'document'::text]))`),
+  communityMediaStatusCheck: check("community_media_status_check", sql`(status = ANY (ARRAY['published'::text, 'hidden'::text]))`),
 }));
 
 // ─── LiveKit Conference Rooms ───────────────────────────────────────────────
@@ -1140,6 +1205,7 @@ export const livekitRooms = pgTable("livekit_rooms", {
 }, (table) => ({
   livekitCommunityIdx: index('livekit_rooms_community_idx').on(table.communityId, table.status),
   livekitSortitionUnique: uniqueIndex('livekit_rooms_sortition_unique').on(table.sortitionBodyId),
+  livekitRoomsReminderIdx: index("livekit_rooms_reminder_idx").on(table.status, table.scheduledAt).where(sql`reminder_sent_at IS NULL`),
 }));
 
 // ─── LiveKit participation log ──────────────────────────────────────────────
@@ -1194,7 +1260,7 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 export const passwordResetTokens = pgTable("password_reset_tokens", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull().unique(),
+  tokenHash: text("token_hash").notNull().unique("password_reset_tokens_token_hash_key"),
   issuedById: integer("issued_by_id").references(() => users.id),
   requestedIp: text("requested_ip"),
   expiresAt: timestamp("expires_at").notNull(),
@@ -1213,7 +1279,7 @@ export const passwordResetTokens = pgTable("password_reset_tokens", {
 export const emailVerificationTokens = pgTable("email_verification_tokens", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull().unique(),
+  tokenHash: text("token_hash").notNull().unique("email_verification_tokens_token_hash_key"),
   email: text("email").notNull(),
   expiresAt: timestamp("expires_at").notNull(),
   usedAt: timestamp("used_at"),
@@ -1248,7 +1314,7 @@ export const emailNotificationPrefs = pgTable("email_notification_prefs", {
   categories: jsonb("categories").notNull().default({}),
   // Opaque subject for the signed unsubscribe link — carries no user id and
   // no address, so a link in an inbox cannot be read back into an identity.
-  unsubscribeId: text("unsubscribe_id").notNull().unique(),
+  unsubscribeId: text("unsubscribe_id").notNull().unique("email_notification_prefs_unsubscribe_id_key"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -1257,7 +1323,7 @@ export const emailNotificationPrefs = pgTable("email_notification_prefs", {
 // job or two overlapping fan-outs cannot mail the same member twice.
 export const emailDeliveries = pgTable("email_deliveries", {
   id: serial("id").primaryKey(),
-  idempotencyKey: text("idempotency_key").notNull().unique(),
+  idempotencyKey: text("idempotency_key").notNull().unique("email_deliveries_idempotency_key_key"),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
   template: text("template").notNull(),
   status: text("status").notNull().default("queued"), // queued | sent | failed | suppressed
@@ -1282,7 +1348,10 @@ export const jobs = pgTable("jobs", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   startedAt: timestamp("started_at"),
   completedAt: timestamp("completed_at"),
-});
+}, (table) => ({
+  jobsStatusCompletedAtIdx: index("jobs_status_completed_at_idx").on(table.status, table.completedAt),
+  jobsStatusPriorityCreatedAtIdx: index("jobs_status_priority_created_at_idx").on(table.status, table.priority, table.createdAt),
+}));
 
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
@@ -1955,8 +2024,10 @@ export const sortitionAttendance = pgTable(
     notes: text("notes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  },
-);
+  }, (table) => ({
+  sortitionAttendanceMemberUnique: uniqueIndex("sortition_attendance_member_unique").on(table.bodyId, table.memberId),
+  sortitionAttendanceUserIdx: index("sortition_attendance_user_idx").on(table.userId),
+}));
 
 export type SortitionAttendance = InferSelectModel<typeof sortitionAttendance>;
 export type InsertSortitionAttendance = InferInsertModel<typeof sortitionAttendance>;
@@ -2010,7 +2081,12 @@ export const communityPosts = pgTable("community_posts", {
 
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  communityPostsGroupIdx: index("community_posts_group_idx").on(table.groupId).where(sql`parent_id IS NULL`),
+  communityPostsParentIdx: index("community_posts_parent_idx").on(table.parentId, table.createdAt),
+  communityPostsTopicsIdx: index("community_posts_topics_idx").on(table.communityId, table.parentId, table.lastActivityAt.desc().nullsFirst()),
+  communityPostsTitleShape: check("community_posts_title_shape", sql`(((parent_id IS NULL) AND (title IS NOT NULL) AND (length(btrim(title)) > 0)) OR ((parent_id IS NOT NULL) AND (title IS NULL)))`),
+}));
 
 export const communityPostVotes = pgTable("community_post_votes", {
   id: serial("id").primaryKey(),
@@ -2034,6 +2110,7 @@ export const communityPostFlags = pgTable("community_post_flags", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   communityPostFlagUnique: uniqueIndex('community_post_flag_unique').on(table.postId, table.userId),
+  communityPostFlagsPostIdx: index("community_post_flags_post_idx").on(table.postId, table.direction),
 }));
 
 // ─── Thematic groups (ομάδες) ───────────────────────────────────────────────
@@ -2049,7 +2126,10 @@ export const communityGroups = pgTable("community_groups", {
   archivedAt: timestamp("archived_at"),
   lastActivityAt: timestamp("last_activity_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => ({
+  communityGroupsCommunityIdx: index("community_groups_community_idx").on(table.communityId, table.archivedAt),
+  communityGroupsNameUnique: uniqueIndex("community_groups_name_unique").on(table.communityId, sql`lower(${table.name})`).where(sql`archived_at IS NULL`),
+}));
 
 export const communityGroupMembers = pgTable("community_group_members", {
   id: serial("id").primaryKey(),
@@ -2059,6 +2139,8 @@ export const communityGroupMembers = pgTable("community_group_members", {
   joinedAt: timestamp("joined_at").notNull().defaultNow(),
 }, (table) => ({
   communityGroupMemberUnique: uniqueIndex('community_group_member_unique').on(table.groupId, table.userId),
+  communityGroupMembersUserIdx: index("community_group_members_user_idx").on(table.userId),
+  communityGroupMembersRoleCheck: check("community_group_members_role_check", sql`(role = ANY (ARRAY['member'::text, 'coordinator'::text]))`),
 }));
 
 export const communityPostStances = pgTable("community_post_stances", {
@@ -2069,6 +2151,7 @@ export const communityPostStances = pgTable("community_post_stances", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   communityPostStanceUnique: uniqueIndex('community_post_stance_unique').on(table.postId, table.userId),
+  communityPostStancesStanceCheck: check("community_post_stances_stance_check", sql`(stance = ANY (ARRAY['agree'::text, 'disagree'::text, 'unsure'::text]))`),
 }));
 
 export const groupEndorsements = pgTable("group_endorsements", {
@@ -2081,7 +2164,11 @@ export const groupEndorsements = pgTable("group_endorsements", {
   eligibleCount: integer("eligible_count").notNull(),
   status: text("status").notNull().default("open"), // 'open' | 'passed' | 'failed' | 'withdrawn'
   settledAt: timestamp("settled_at"),
-});
+}, (table) => ({
+  groupEndorsementsOneLive: uniqueIndex("group_endorsements_one_live").on(table.postId).where(sql`status = ANY (ARRAY['open'::text, 'passed'::text])`),
+  groupEndorsementsOpenIdx: index("group_endorsements_open_idx").on(table.closesAt).where(sql`status = 'open'::text`),
+  groupEndorsementsStatusCheck: check("group_endorsements_status_check", sql`(status = ANY (ARRAY['open'::text, 'passed'::text, 'failed'::text, 'withdrawn'::text]))`),
+}));
 
 export const groupEndorsementVoters = pgTable("group_endorsement_voters", {
   id: serial("id").primaryKey(),
@@ -2092,6 +2179,7 @@ export const groupEndorsementVoters = pgTable("group_endorsement_voters", {
   votedAt: timestamp("voted_at"),
 }, (table) => ({
   groupEndorsementVoterUnique: uniqueIndex('group_endorsement_voter_unique').on(table.endorsementId, table.userId),
+  groupEndorsementVotersChoiceCheck: check("group_endorsement_voters_choice_check", sql`(choice = ANY (ARRAY['yes'::text, 'no'::text, 'abstain'::text]))`),
 }));
 
 export type CommunityGroup = InferSelectModel<typeof communityGroups>;
@@ -2115,7 +2203,8 @@ export const bookmarks = pgTable("bookmarks", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   bookmarksUnique: uniqueIndex('bookmarks_unique').on(table.userId, table.entityType, table.entityId),
-  bookmarksUserIdx: index('bookmarks_user_idx').on(table.userId, table.createdAt),
+  bookmarksUserIdx: index('bookmarks_user_idx').on(table.userId, table.createdAt.desc().nullsFirst()),
+  bookmarksEntityKnown: check("bookmarks_entity_known", sql`(entity_type = ANY (ARRAY['community'::text, 'proposal'::text, 'survey'::text, 'media'::text, 'post'::text]))`),
 }));
 
 // ─── Tags ───────────────────────────────────────────────────────────────────
@@ -2139,6 +2228,7 @@ export const entityTags = pgTable("entity_tags", {
 }, (table) => ({
   entityTagsUnique: uniqueIndex('entity_tags_unique').on(table.tagId, table.entityType, table.entityId),
   entityTagsEntityIdx: index('entity_tags_entity_idx').on(table.entityType, table.entityId),
+  entityTagsEntityKnown: check("entity_tags_entity_known", sql`(entity_type = ANY (ARRAY['community'::text, 'proposal'::text, 'survey'::text, 'media'::text]))`),
 }));
 
 // ─── Community meetings ─────────────────────────────────────────────────────
@@ -2174,6 +2264,7 @@ export const meetingRsvps = pgTable("meeting_rsvps", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   meetingRsvpsUnique: uniqueIndex('meeting_rsvps_unique').on(table.meetingId, table.userId),
+  meetingRsvpsStatusKnown: check("meeting_rsvps_status_known", sql`(status = ANY (ARRAY['yes'::text, 'no'::text, 'maybe'::text]))`),
 }));
 
 // ─── Newsletter ─────────────────────────────────────────────────────────────
@@ -2194,6 +2285,7 @@ export const newsletterSubscribers = pgTable("newsletter_subscribers", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
   newsletterUnsubscribeTokenUnique: uniqueIndex('newsletter_unsubscribe_token_unique').on(table.unsubscribeToken),
+  newsletterSubscribersEmailUnique: uniqueIndex("newsletter_subscribers_email_unique").on(sql`lower(${table.email})`),
 }));
 
 // ─── Κατακτήσεις Δημοκρατίας ────────────────────────────────────────────────
@@ -2216,7 +2308,7 @@ export const democracyAchievements = pgTable("democracy_achievements", {
   publishedAt: timestamp("published_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => ({
-  democracyAchievementsPublishedIdx: index('democracy_achievements_published_idx').on(table.publishedAt),
+  democracyAchievementsPublishedIdx: index('democracy_achievements_published_idx').on(table.publishedAt.desc().nullsFirst()),
 }));
 
 export type Bookmark = InferSelectModel<typeof bookmarks>;
@@ -2244,7 +2336,7 @@ export const mcpTokens = pgTable("mcp_tokens", {
   // What the member called it ("Claude on my laptop"), so they can tell
   // their tokens apart when revoking one.
   name: text("name").notNull(),
-  tokenHash: text("token_hash").notNull().unique(),
+  tokenHash: text("token_hash").notNull().unique("mcp_tokens_token_hash_key"),
   // The first characters of the token, shown in the list for recognition.
   tokenPrefix: text("token_prefix").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -2252,7 +2344,7 @@ export const mcpTokens = pgTable("mcp_tokens", {
   revokedAt: timestamp("revoked_at"),
   // Set when the token came from an OAuth sign-in (mcp_oauth_clients), so a
   // fresh sign-in by the same client replaces the old token.
-  oauthClientId: text("oauth_client_id"),
+  oauthClientId: text("oauth_client_id").references((): AnyPgColumn => mcpOauthClients.clientId, { onDelete: "set null" }),
 }, (t) => ({
   userIdx: index("mcp_tokens_user_idx").on(t.userId),
 }));
@@ -2295,7 +2387,25 @@ export const contentNotices = pgTable('content_notices', {
   emailStatus: text('email_status').notNull().default('unavailable'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, table => ({ contentNoticesPendingIdx: index('content_notices_pending_idx').on(table.status, table.createdAt) }));
+}, table => ({ contentNoticesPendingIdx: index('content_notices_pending_idx').on(table.status, table.createdAt),
+  contentNoticesBasisCheck: check("content_notices_basis_check", sql`((basis IS NULL) OR ((length(basis) >= 3) AND (length(basis) <= 4000)))`),
+  contentNoticesCategoryCheck: check("content_notices_category_check", sql`(category = ANY (ARRAY['illegal_content'::text, 'child_safety'::text]))`),
+  contentNoticesCheck: check("content_notices_check", sql`((category = 'child_safety'::text) OR ((name IS NOT NULL) AND (email IS NOT NULL)))`),
+  contentNoticesCheck1: check("content_notices_check1", sql`((status <> 'decided'::text) OR ((outcome IS NOT NULL) AND (reason IS NOT NULL) AND (basis IS NOT NULL) AND (decided_at IS NOT NULL)))`),
+  contentNoticesCheck2: check("content_notices_check2", sql`((outcome IS DISTINCT FROM 'action_taken'::text) OR ((measure IS NOT NULL) AND (length(measure) >= 10)))`),
+  contentNoticesContentUrlCheck: check("content_notices_content_url_check", sql`(((length(content_url) >= 1) AND (length(content_url) <= 2048)) AND (content_url ~~ '/%'::text))`),
+  contentNoticesEmailCheck: check("content_notices_email_check", sql`((email IS NULL) OR ((length(email) >= 3) AND (length(email) <= 254)))`),
+  contentNoticesEmailStatusCheck: check("content_notices_email_status_check", sql`(email_status = ANY (ARRAY['sent'::text, 'unavailable'::text, 'failed'::text]))`),
+  contentNoticesExplanationCheck: check("content_notices_explanation_check", sql`((length(explanation) >= 20) AND (length(explanation) <= 12000))`),
+  contentNoticesGoodFaithCheck: check("content_notices_good_faith_check", sql`good_faith`),
+  contentNoticesLocaleCheck: check("content_notices_locale_check", sql`(locale = ANY (ARRAY['el'::text, 'en'::text]))`),
+  contentNoticesMeasureCheck: check("content_notices_measure_check", sql`((measure IS NULL) OR ((length(measure) >= 1) AND (length(measure) <= 4000)))`),
+  contentNoticesNameCheck: check("content_notices_name_check", sql`((name IS NULL) OR ((length(name) >= 1) AND (length(name) <= 200)))`),
+  contentNoticesOutcomeCheck: check("content_notices_outcome_check", sql`(outcome = ANY (ARRAY['no_action'::text, 'action_taken'::text, 'more_information'::text]))`),
+  contentNoticesReasonCheck: check("content_notices_reason_check", sql`((reason IS NULL) OR ((length(reason) >= 20) AND (length(reason) <= 8000)))`),
+  contentNoticesStatusCheck: check("content_notices_status_check", sql`(status = ANY (ARRAY['received'::text, 'under_review'::text, 'decided'::text]))`),
+  contentNoticesTrackingTokenHashCheck: check("content_notices_tracking_token_hash_check", sql`(tracking_token_hash ~ '^[a-f0-9]{64}$'::text)`),
+}));
 
 export const contentNoticeEvents = pgTable('content_notice_events', {
   id: serial('id').primaryKey(),
@@ -2317,6 +2427,104 @@ export const contentNoticeEmails = pgTable('content_notice_emails', {
   status: text('status').notNull().default('pending'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
-}, table => ({ contentNoticeEmailsReferenceIdx: index('content_notice_emails_reference_idx').on(table.noticeReference, table.id) }));
+}, table => ({ contentNoticeEmailsReferenceIdx: index('content_notice_emails_reference_idx').on(table.noticeReference, table.id),
+  contentNoticeEmailsKindCheck: check("content_notice_emails_kind_check", sql`(kind = ANY (ARRAY['acknowledgement'::text, 'decision'::text, 'affected_user'::text]))`),
+  contentNoticeEmailsStatusCheck: check("content_notice_emails_status_check", sql`(status = ANY (ARRAY['pending'::text, 'sent'::text, 'unavailable'::text, 'failed'::text]))`),
+}));
 
 export type ContentNoticeRecord = InferSelectModel<typeof contentNotices>;
+
+// ---------------------------------------------------------------------------
+// Tables created by hand-written migrations that were never declared here.
+// Declared so shared/schema.ts describes the real database and a
+// drizzle-kit push cannot drop them (see docs/MIGRATION_STRATEGY.md).
+// user_sessions belongs to connect-pg-simple and is excluded in
+// drizzle.config.ts instead.
+// ---------------------------------------------------------------------------
+
+// Per-member notification switches (pre-dates email_notification_prefs).
+export const notificationPreferences = pgTable("notification_preferences", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }).unique("notification_preferences_user_id_key"),
+  sortitionAssigned: boolean("sortition_assigned").notNull().default(true),
+  sortitionDeadline: boolean("sortition_deadline").notNull().default(true),
+  sortitionReminder: boolean("sortition_reminder").notNull().default(true),
+  proposalAdvanced: boolean("proposal_advanced").notNull().default(true),
+  amendmentReady: boolean("amendment_ready").notNull().default(true),
+  voteStarted: boolean("vote_started").notNull().default(true),
+  reminderHoursBefore: integer("reminder_hours_before").notNull().default(24),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Product analytics events (sign-ups, activity). `reconstructed` marks rows
+// back-filled from other tables rather than recorded live.
+export const userEvents = pgTable("user_events", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  event: text("event").notNull(),
+  occurredAt: timestamp("occurred_at").notNull().defaultNow(),
+  source: text("source"),
+  meta: jsonb("meta"),
+  reconstructed: boolean("reconstructed").notNull().default(false),
+}, (table) => ({
+  eventTimeIdx: index("user_events_event_time_idx").on(table.event, table.occurredAt),
+  occurredAtIdx: index("user_events_occurred_at_idx").on(table.occurredAt),
+  userIdx: index("user_events_user_idx").on(table.userId),
+}));
+
+// Native app push (migration 0060).
+export const nativePushDevices = pgTable("native_push_devices", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sessionHash: text("session_hash").notNull(),
+  installationId: uuid("installation_id").notNull().unique("native_push_devices_installation_id_key"),
+  tokenHash: text("token_hash").notNull().unique("native_push_devices_token_hash_key"),
+  tokenCiphertext: text("token_ciphertext").notNull(),
+  preferences: jsonb("preferences").notNull().default({ votes: true, sortition: true, communities: true, discussions: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  userIdx: index("native_push_devices_user_idx").on(table.userId),
+}));
+
+export const nativePushDeliveries = pgTable("native_push_deliveries", {
+  deviceId: bigint("device_id", { mode: "number" }).notNull().references(() => nativePushDevices.id, { onDelete: "cascade" }),
+  eventKey: text("event_key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  pk: primaryKey({ name: "native_push_deliveries_pkey", columns: [table.deviceId, table.eventKey] }),
+}));
+
+// Native app moderation (migration 0061).
+export const nativeModerationReports = pgTable("native_moderation_reports", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  reporterId: integer("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  targetType: text("target_type").notNull(),
+  targetId: integer("target_id").notNull(),
+  targetAuthorId: integer("target_author_id").references(() => users.id, { onDelete: "set null" }),
+  communityId: integer("community_id").references(() => communities.id, { onDelete: "set null" }),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("open"),
+  resolutionNotes: text("resolution_notes"),
+  reviewedBy: integer("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  openReportUnique: uniqueIndex("native_moderation_open_report_unique").on(table.reporterId, table.targetType, table.targetId).where(sql`(status = 'open'::text)`),
+  queueIdx: index("native_moderation_queue_idx").on(table.status, table.createdAt),
+  reasonCheck: check("native_moderation_reports_reason_check", sql`(char_length(reason) >= 3) AND (char_length(reason) <= 2000)`),
+  statusCheck: check("native_moderation_reports_status_check", sql`status = ANY (ARRAY['open'::text, 'resolved'::text, 'dismissed'::text])`),
+  targetIdCheck: check("native_moderation_reports_target_id_check", sql`target_id > 0`),
+  targetTypeCheck: check("native_moderation_reports_target_type_check", sql`target_type = ANY (ARRAY['proposal'::text, 'debate'::text, 'amendment'::text, 'forum'::text, 'user'::text])`),
+}));
+
+export const nativeUserBlocks = pgTable("native_user_blocks", {
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  blockedUserId: integer("blocked_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  pk: primaryKey({ name: "native_user_blocks_pkey", columns: [table.blockedUserId, table.userId] }),
+  targetIdx: index("native_user_blocks_target_idx").on(table.blockedUserId),
+  notSelf: check("native_user_blocks_check", sql`user_id <> blocked_user_id`),
+}));

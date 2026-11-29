@@ -87,3 +87,14 @@ apply migrations automatically.
 3. **Test migrations** against empty and populated databases
 4. **Review migration SQL** before merging
 5. **Document breaking changes** in release notes
+
+## Keeping shared/schema.ts true (2026-11-29)
+
+`shared/schema.ts` now declares every table, column, index, foreign key and
+CHECK constraint in prod (except `user_sessions`, owned by connect-pg-simple
+and excluded in `drizzle.config.ts`). It was checked by introspecting prod
+with `drizzle-kit pull` into a scratch folder and comparing structurally.
+When you add a migration, mirror it here in the same commit. Known
+drizzle-kit 0.30 noise when comparing against Postgres 18: named NOT NULL
+constraints show up as `*_not_null` CHECKs, and expression indexes such as
+`lower(name)` don't round-trip through pull.

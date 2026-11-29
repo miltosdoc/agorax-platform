@@ -24,5 +24,5 @@ export default defineConfig({
   dbCredentials: {
     url: process.env.DATABASE_URL,
   },
-  tablesFilter: ["!session"],
+  tablesFilter: ["!session", "!user_sessions"], // user_sessions is owned by connect-pg-simple
 });
