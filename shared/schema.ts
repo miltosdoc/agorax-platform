@@ -1348,7 +1348,9 @@ export const jobs = pgTable("jobs", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   startedAt: timestamp("started_at"),
   completedAt: timestamp("completed_at"),
+  runAfter: timestamp("run_after"), // retry backoff: not picked up before this time
 }, (table) => ({
+  jobsPendingIdx: index("jobs_pending_idx").on(table.priority, table.createdAt).where(sql`(status = 'pending'::text)`),
   jobsStatusCompletedAtIdx: index("jobs_status_completed_at_idx").on(table.status, table.completedAt),
   jobsStatusPriorityCreatedAtIdx: index("jobs_status_priority_created_at_idx").on(table.status, table.priority, table.createdAt),
 }));

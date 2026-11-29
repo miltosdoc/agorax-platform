@@ -11,7 +11,8 @@
  * Jobs are stored in a jobs table and processed by a worker loop.
  * 
  * Job states: pending → processing → completed | failed
- * Failed jobs are retried with exponential backoff (max 3 retries).
+ * Failed jobs are retried with exponential backoff (30 s, 2 min, 8 min; max
+ * 3 retries). Finished jobs are deleted after 7 days (failed: 30 days).
  */
 
 import { db } from '../db';
@@ -69,8 +70,6 @@ export async function enqueueJob(payload: JobPayload): Promise<string> {
   const priority = payload.priority || 'normal';
   const maxRetries = payload.maxRetries || 3;
   
-  // TODO: Create jobs table in schema
-  // For now, use a raw SQL insert
   await db.execute(sql`
     INSERT INTO jobs (id, type, payload, status, priority, retry_count, max_retries, created_at)
     VALUES (${jobId}, ${payload.type}, ${JSON.stringify(payload)}, 'pending', ${priority}, 0, ${maxRetries}, NOW())
@@ -79,37 +78,48 @@ export async function enqueueJob(payload: JobPayload): Promise<string> {
   return jobId;
 }
 
+/** Map a raw `jobs` row (snake_case) to a Job. */
+function rowToJob(r: any): Job {
+  return {
+    id: r.id,
+    type: r.type,
+    payload: typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload,
+    status: r.status,
+    createdAt: r.created_at,
+    startedAt: r.started_at ?? undefined,
+    completedAt: r.completed_at ?? undefined,
+    error: r.error ?? undefined,
+    retryCount: Number(r.retry_count ?? 0),
+    maxRetries: Number(r.max_retries ?? 3),
+  };
+}
+
 /**
- * Get the next pending job to process.
- * 
- * Jobs are processed in priority order (high > normal > low), then FIFO.
- * Uses SELECT FOR UPDATE SKIP LOCKED to avoid race conditions.
+ * Claim the next pending job.
+ *
+ * Priority order (high > normal > low), then FIFO; a job waiting out a retry
+ * delay (run_after in the future) is skipped. Selecting and marking happen
+ * in ONE statement, so the row lock from SKIP LOCKED is held until the job
+ * is marked 'processing' — two workers can never claim the same job. (The
+ * old version selected and updated in separate autocommit statements, so
+ * the lock was gone before the update.)
  */
 export async function getNextJob(): Promise<Job | null> {
   const result = await db.execute(sql`
-    SELECT * FROM jobs 
-    WHERE status = 'pending' 
-    ORDER BY 
-      CASE priority 
-        WHEN 'high' THEN 1 
-        WHEN 'normal' THEN 2 
-        WHEN 'low' THEN 3 
-      END,
-      created_at ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
+    UPDATE jobs SET status = 'processing', started_at = NOW()
+    WHERE id = (
+      SELECT id FROM jobs
+      WHERE status = 'pending' AND (run_after IS NULL OR run_after <= NOW())
+      ORDER BY
+        CASE priority WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+        created_at ASC
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING *
   `);
-  
   if (result.rows.length === 0) return null;
-  
-  const job = result.rows[0] as unknown as Job;
-  
-  // Mark as processing
-  await db.execute(sql`
-    UPDATE jobs SET status = 'processing', started_at = NOW() WHERE id = ${job.id}
-  `);
-  
-  return job;
+  return rowToJob(result.rows[0]);
 }
 
 /**
@@ -121,25 +131,33 @@ export async function completeJob(jobId: string, result?: any): Promise<void> {
   `);
 }
 
+/** Delay before retry n (1-based): 30 s, 2 min, 8 min, … capped at 1 hour. */
+export function retryDelaySeconds(retryNumber: number): number {
+  return Math.min(30 * 4 ** (retryNumber - 1), 3600);
+}
+
 /**
- * Mark a job as failed and schedule retry if retries remain.
+ * Mark a job as failed and schedule a retry with exponential backoff if
+ * retries remain. (The old version read camelCase fields off a snake_case
+ * row, so retryCount was undefined and every failure was final.)
  */
 export async function failJob(jobId: string, error: string, retry: boolean = true): Promise<void> {
   const job = await getJob(jobId);
   if (!job) return;
-  
+
   if (retry && job.retryCount < job.maxRetries) {
-    // The next poll picks the job back up; exponential backoff is not yet
-    // wired into the queue (no scheduled-job mechanism in place).
+    const next = job.retryCount + 1;
     await db.execute(sql`
       UPDATE jobs
-      SET status = 'pending', error = ${error}, retry_count = ${job.retryCount + 1}, started_at = NULL
+      SET status = 'pending', error = ${error}, retry_count = ${next}, started_at = NULL,
+          run_after = NOW() + make_interval(secs => ${retryDelaySeconds(next)})
       WHERE id = ${jobId}
     `);
   } else {
-    // Max retries exceeded — mark as permanently failed
+    // Out of retries — permanently failed. completed_at is set so the
+    // cleanup below can age it out.
     await db.execute(sql`
-      UPDATE jobs SET status = 'failed', error = ${error} WHERE id = ${jobId}
+      UPDATE jobs SET status = 'failed', error = ${error}, completed_at = NOW() WHERE id = ${jobId}
     `);
   }
 }
@@ -151,8 +169,7 @@ export async function getJob(jobId: string): Promise<Job | null> {
   const result = await db.execute(sql`
     SELECT * FROM jobs WHERE id = ${jobId}
   `);
-  
-  return result.rows[0] as unknown as Job || null;
+  return result.rows[0] ? rowToJob(result.rows[0]) : null;
 }
 
 /**
@@ -162,8 +179,7 @@ export async function getPendingJobs(): Promise<Job[]> {
   const result = await db.execute(sql`
     SELECT * FROM jobs WHERE status = 'pending' ORDER BY created_at ASC
   `);
-  
-  return result.rows as unknown as Job[];
+  return result.rows.map(rowToJob);
 }
 
 /**
@@ -173,38 +189,59 @@ export async function getFailedJobs(): Promise<Job[]> {
   const result = await db.execute(sql`
     SELECT * FROM jobs WHERE status = 'failed' ORDER BY created_at DESC
   `);
-  
-  return result.rows as unknown as Job[];
+  return result.rows.map(rowToJob);
 }
 
 /**
  * Retry all failed jobs.
  */
 export async function retryFailedJobs(): Promise<number> {
-  const failed = await getFailedJobs();
-  let retried = 0;
-  
-  for (const job of failed) {
-    await db.execute(sql`
-      UPDATE jobs SET status = 'pending', retry_count = 0, error = NULL, started_at = NULL WHERE id = ${job.id}
-    `);
-    retried++;
-  }
-  
-  return retried;
+  const result = await db.execute(sql`
+    UPDATE jobs SET status = 'pending', retry_count = 0, error = NULL, started_at = NULL,
+                    completed_at = NULL, run_after = NULL
+    WHERE status = 'failed'
+    RETURNING id
+  `);
+  return result.rows.length;
 }
 
 /**
- * Clean up old completed/failed jobs (older than 7 days).
+ * Delete finished jobs: completed ones after `completedDays`, failed ones
+ * after `failedDays` (kept longer for debugging). Deletes in batches so a
+ * large backlog never holds locks for long. Returns rows deleted.
  */
-export async function cleanupOldJobs(days: number = 7): Promise<number> {
+export async function cleanupOldJobs(completedDays: number = 7, failedDays: number = 30): Promise<number> {
+  let total = 0;
+  for (;;) {
+    const result = await db.execute(sql`
+      DELETE FROM jobs WHERE id IN (
+        SELECT id FROM jobs
+        WHERE (status = 'completed' AND completed_at < NOW() - make_interval(days => ${completedDays}))
+           OR (status = 'failed'    AND COALESCE(completed_at, created_at) < NOW() - make_interval(days => ${failedDays}))
+        LIMIT 5000
+      )
+      RETURNING id
+    `);
+    total += result.rows.length;
+    if (result.rows.length < 5000) return total;
+  }
+}
+
+/**
+ * Put jobs stuck in 'processing' back in line. A job is left there when the
+ * server restarts mid-job. The threshold is far above the slowest handler
+ * (AI drafting has taken ~4 minutes), so a job still running is not touched.
+ * Counts as a failed attempt, so a job that kills the process every time
+ * still ends up 'failed'.
+ */
+export async function recoverStuckJobs(stuckMinutes: number = 30): Promise<number> {
   const result = await db.execute(sql`
-    DELETE FROM jobs 
-    WHERE status IN ('completed', 'failed') 
-    AND completed_at < NOW() - INTERVAL '${days} days'
-    RETURNING id
+    SELECT id FROM jobs
+    WHERE status = 'processing' AND started_at < NOW() - make_interval(mins => ${stuckMinutes})
   `);
-  
+  for (const r of result.rows as any[]) {
+    await failJob(r.id, `stuck in processing for over ${stuckMinutes} minutes (server restart?)`);
+  }
   return result.rows.length;
 }
 
@@ -244,26 +281,57 @@ export async function processNextJob(): Promise<boolean> {
     
     return true;
   } catch (error) {
-    await failJob(job.id, error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[job-queue] ${job.type} ${job.id} failed (attempt ${job.retryCount + 1}): ${message}`);
+    await failJob(job.id, message);
     return true; // Still counts as processed (even though it failed)
   }
 }
 
+/** Most jobs one tick works through before yielding to the next tick. */
+const MAX_JOBS_PER_TICK = 200;
+
 /**
  * Start the job worker loop.
- * 
- * Polls for pending jobs every `intervalMs` milliseconds.
+ *
+ * Every `intervalMs` it works through pending jobs one after another until
+ * the queue is empty (or MAX_JOBS_PER_TICK), instead of one job per tick —
+ * the old one-per-5-s pace capped the queue at 12 jobs a minute, so a
+ * notice to 200 members took ~17 minutes and held up everything behind it.
+ * Jobs still run one at a time, and a tick never starts while the previous
+ * one is busy. Once an hour it also recovers stuck jobs and deletes old
+ * finished ones.
  * Returns a cleanup function to stop the worker.
  */
 export function startWorker(intervalMs: number = 5000): () => void {
-  const interval = setInterval(async () => {
+  let busy = false;
+  let lastMaintenance = 0;
+
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
     try {
-      await processNextJob();
-    } catch (error) {
+      if (Date.now() - lastMaintenance > 60 * 60_000) {
+        lastMaintenance = Date.now();
+        try {
+          const recovered = await recoverStuckJobs();
+          const deleted = await cleanupOldJobs();
+          if (recovered || deleted) console.log(`[job-queue] maintenance: recovered ${recovered} stuck, deleted ${deleted} old jobs`);
+        } catch (error) {
+          console.error('[job-queue] maintenance failed:', error instanceof Error ? error.message : error);
+        }
       }
-  }, intervalMs);
-  
-  // Return cleanup function
+      for (let i = 0; i < MAX_JOBS_PER_TICK; i++) {
+        if (!(await processNextJob())) break;
+      }
+    } catch (error) {
+      console.error('[job-queue] worker tick failed:', error instanceof Error ? error.message : error);
+    } finally {
+      busy = false;
+    }
+  };
+
+  const interval = setInterval(tick, intervalMs);
   return () => clearInterval(interval);
 }
 
